@@ -76,6 +76,22 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
     router.refresh();
   }
 
+  /** Re-cut the clip starting 15 s earlier, for when the basket happened before the clip starts. */
+  async function earlier(e: ClipEvent) {
+    setBusy(true); setMsg(null);
+    const supabase = createClient();
+    const { error } = await supabase.from("events").update({
+      t_start_s: Math.max(0, e.t_start_s - 15), clip_status: "pending",
+    }).eq("id", e.id);
+    if (!error) {
+      await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
+      await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "cut_clips" });
+    }
+    setBusy(false);
+    setMsg(error ? error.message : "Your Mac is re-cutting that clip. It updates here in a minute.");
+    router.refresh();
+  }
+
   async function undo(e: ClipEvent) {
     await createClient().from("events").update({ confirmed_at: null, confirmed_by: null }).eq("id", e.id);
     router.refresh();
@@ -156,7 +172,7 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
           <div className="space-y-3">
             <ClipPlayer event={current} film={game} autoPlay />
             {current && <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick}
-              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} />}
+              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} />}
           </div>
           <div className="space-y-2">
             <div className="flex gap-1 text-xs">
@@ -192,11 +208,11 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
   );
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete }: {
+function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
-  onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void;
+  onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
 }) {
   const { likely, rest, best } = suggest(e, scorers, left);
   const chosenKey = pick[e.id] ?? best?.key ?? "";
@@ -252,6 +268,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onC
                 {plays.map((p) => <option key={p.play} value={p.play}>{p.label}</option>)}
               </select>
             )}
+            <button className="btn-ghost" disabled={busy || e.clip_status !== "ready"} onClick={() => onEarlier(e)}>Basket is earlier: start 15 s sooner</button>
             <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
           </div>
         </div>

@@ -23,7 +23,7 @@ Full game film stays on the Mac. Only clips (each under 50 MB, the Supabase Free
 The film has a picture of the gym's LED scoreboard in the bottom-left corner. The engine samples it twice a second (`engine/tigers_engine/scoreboard.py`), reads the HOME and AWAY scores and the period off the seven-segment digits, drops misreads (scores only go up), and makes an event for each change: when, which team, +1/+2/+3, and the score after. No Tally timing is used, so a late Tally clock doesn't matter. Which side is us comes from the final score, or home/away.
 
 - The clip runs from about 10 s before the scoreboard changes to 3 s after (15 s before for a free throw, so both attempts show).
-- When the scoreboard was dark for a while before a change, the clip widens to cover the gap (up to 30 s) and is flagged `!`.
+- When the scoreboard was dark for a while before a change, the clip widens to cover the gap (up to 30 s) and is flagged `!`. After a dark stretch over 30 s it starts where the board went dark (40 s long). **Basket is earlier** on the confirm screen re-cuts a clip 15 s sooner.
 - The confirm screen asks what happened: a +1 is "made 1, missed 1" or "made, no miss"; a +2 can be 2 of 2 free throws; a +3 can be an and-one. A +4 means two scores landed in one gap.
 - A film with the scoreboard somewhere else: set `games.scoreboard` to a JSON layout (see `Layout` in `scoreboard.py`).
 

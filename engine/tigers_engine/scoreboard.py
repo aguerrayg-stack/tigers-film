@@ -249,13 +249,19 @@ def clip_window(c: ScoreChange) -> tuple[float, float]:
     The scoreboard goes up a second or two after the ball goes in. Field goals get the
     possession before it. A +1 is a free throw, and the clip starts early enough to
     show the other attempt too, made or missed. When the board was hidden for a
-    while, the clip widens to cover the gap (up to 30 s)."""
+    while, the clip widens to cover the gap (up to 30 s); after a very long dark
+    stretch it starts where the board went dark."""
     after = 3.0
     before = 15.0 if c.points == 1 else 10.0
     start = c.t_first_after - before
     if c.gap > 4:
         start = max(c.t_last_before - 2.0, c.t_first_after - 30.0)
         start = min(start, c.t_first_after - before)
+    if c.gap > 30:
+        # Long dark stretch: in the McAllen film the basket came right after the board went
+        # dark and a timeout filled the rest, so anchor on when it went dark.
+        start = c.t_last_before - 4.0
+        return max(0.0, start), start + 40.0
     return max(0.0, start), c.t_first_after + after
 
 
