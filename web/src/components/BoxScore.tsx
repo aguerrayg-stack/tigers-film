@@ -33,7 +33,7 @@ function Table({ title, rows }: { title: string; rows: StatLine[] }) {
               {shown.map(([h, f]) => <td key={h} className="px-2 text-right font-mono">{f(r) ?? ""}</td>)}
             </tr>
           ))}
-          {lines.length > 0 && <tr className="border-t border-line font-semibold">
+          {lines.length > 1 && <tr className="border-t border-line font-semibold">
             <td /><td className="pr-4">Total</td>
             {shown.map(([h, , k]) => {
               const v = h === "FG" ? `${ma(sum("fgm"), sum("fga"))} ${pct(sum("fgm"), sum("fga"))}`

@@ -73,17 +73,58 @@ function splitMadeAtt(row: Record<string, string>, map: Partial<Record<StatField
   return m ? { made: Number(m[1]), att: Number(m[2]) } : null;
 }
 
+export type TallySection = { headers: string[]; rows: Record<string, string>[] };
+export type TallyReport = { meta: Record<string, string>; sections: Record<string, TallySection> };
+
+const clean = (v: unknown) => String(v ?? "").trim().replace(/^'/, ""); // Excel guard: '-2, '+/-
+
+/**
+ * Tiger Tally "postgame review" CSV: a few "Key","Value" lines, then blank-line separated
+ * sections. Each section is an optional ALL-CAPS title row, a header row, then data rows.
+ * The first table (the box score) has no title.
+ */
+export function parseTallyReport(text: string): TallyReport | null {
+  const body = text.replace(/^\uFEFF/, "");
+  if (!/^"?TIGER TALLY/i.test(body.trimStart())) return null;
+  const grid = Papa.parse<string[]>(body, { skipEmptyLines: false }).data.map((r) => r.map(clean));
+  const meta: Record<string, string> = {};
+  const sections: Record<string, TallySection> = {};
+  let i = 1; // skip the report title
+  for (; i < grid.length && grid[i].some(Boolean); i++) if (grid[i][0]) meta[grid[i][0]] = grid[i][1] ?? "";
+  while (i < grid.length) {
+    while (i < grid.length && !grid[i].some(Boolean)) i++;
+    if (i >= grid.length) break;
+    const filled = grid[i].filter(Boolean);
+    let title = "BOX SCORE";
+    if (filled.length === 1 && grid[i][0] === grid[i][0].toUpperCase()) { title = grid[i][0]; i++; }
+    if (i >= grid.length || !grid[i].some(Boolean)) { sections[title] = { headers: [], rows: [] }; continue; }
+    const headers = grid[i++];
+    const rows: Record<string, string>[] = [];
+    for (; i < grid.length && grid[i].some(Boolean); i++) {
+      rows.push(Object.fromEntries(headers.map((h, k) => [h, grid[i][k] ?? ""])));
+    }
+    sections[sections[title] ? `${title} 2` : title] = { headers, rows };
+  }
+  return { meta, sections };
+}
+
 export function parseCsv(text: string) {
+  const report = parseTallyReport(text);
+  if (report) {
+    const box = report.sections["BOX SCORE"] ?? { headers: [], rows: [] };
+    return { headers: box.headers, rows: box.rows, errors: [], report };
+  }
   const res = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), {
     header: true, skipEmptyLines: "greedy", transformHeader: (h) => h.trim(),
   });
-  return { headers: res.meta.fields ?? [], rows: res.data, errors: res.errors };
+  return { headers: res.meta.fields ?? [], rows: res.data, errors: res.errors, report: null };
 }
 
 /**
  * Turn CSV rows into box score lines.
  * A "Team"/"Opponent" column or a section row like "McAllen" switches side to opp.
- * Rows named "Total(s)" or "Team" become team totals.
+ * Rows named "Total(s)" or "TEAM TOTAL" become team totals; "Team only" lines are team stats
+ * not credited to a player (opponents tracked as team only have just this line).
  */
 export function toStatRows(
   rows: Record<string, string>[],
@@ -98,8 +139,11 @@ export function toStatRows(
       const v = (row[opts.sideColumn] ?? "").toLowerCase();
       if (v) side = ours.some((o) => v.includes(o)) || v === "us" || v === "home" ? "us" : "opp";
     }
-    const name = map.name ? (row[map.name] ?? "").trim() : "";
-    const jersey = map.jersey_number ? (row[map.jersey_number] ?? "").replace(/^#/, "").trim() : "";
+    let name = map.name ? (row[map.name] ?? "").trim() : "";
+    let jersey = map.jersey_number ? (row[map.jersey_number] ?? "").replace(/^#/, "").trim() : "";
+    const tagged = /^#\s*(\d{1,3})\s+(.+)$/.exec(name); // Tally writes players as "#2 Pep"
+    if (tagged && !jersey) { jersey = tagged[1]; name = tagged[2].trim(); }
+    const teamOnly = /^team\s*only$/i.test(name); // stats credited to the team, not a player
     const statCols = STAT_FIELDS.filter((f) => f !== "name" && f !== "jersey_number" && map[f]);
     const hasStats = statCols.some((f) => num(row[map[f]!]) !== null)
       || !!splitMadeAtt(row, map, "fgm", "fga");
@@ -110,9 +154,12 @@ export function toStatRows(
       continue;
     }
     const lname = name.toLowerCase();
-    const isTotal = /^(team\s*)?totals?$/.test(lname) || lname === "team";
-    const parsed: ParsedRow = { side, is_team_total: isTotal, extra: {}, name: name || null, jersey_number: jersey || null };
+    const isTotal = /^(team\s*)?totals?$/.test(lname);
+    const parsed: ParsedRow = {
+      side, is_team_total: isTotal, extra: {}, name: teamOnly ? "Team" : name || null, jersey_number: jersey || null,
+    };
     for (const f of statCols) parsed[f] = num(row[map[f]!]);
+    if (teamOnly && statCols.every((f) => !parsed[f])) continue; // empty "Team only" line
     for (const [made, att] of [["fgm", "fga"], ["fg3m", "fg3a"], ["ftm", "fta"]] as const) {
       const s = splitMadeAtt(row, map, made, att);
       if (s) { parsed[made] = s.made; parsed[att] = s.att; }

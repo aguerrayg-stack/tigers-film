@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
   FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCoachCuts, parseCsv, sideTotals, toStatRows,
-  type CoachCut, type StatField,
+  type CoachCut, type StatField, type TallyReport,
 } from "@/lib/tally";
 import type { Game } from "@/lib/types";
 
-type Csv = { kind: "csv"; file: File; headers: string[]; rows: Record<string, string>[] };
+type Csv = { kind: "csv"; file: File; headers: string[]; rows: Record<string, string>[]; report: TallyReport | null };
 type Cuts = { kind: "cuts"; file: File; name: string; cuts: CoachCut[] };
 
 const OUR_NAMES = ["mercedes", "tigers"];
@@ -32,9 +32,9 @@ export default function TallyImport({ game, imports, isCoach }: {
         const { name, cuts } = parseCoachCuts(text);
         setLoaded({ kind: "cuts", file, name, cuts });
       } else {
-        const { headers, rows } = parseCsv(text);
+        const { headers, rows, report } = parseCsv(text);
         if (!headers.length) throw new Error("No header row found.");
-        setLoaded({ kind: "csv", file, headers, rows });
+        setLoaded({ kind: "csv", file, headers, rows, report });
         setMap(guessColumnMap(headers));
         setSideCol(headers.find((h) => /^(team|side|squad)$/i.test(h)) ?? "");
       }
@@ -61,7 +61,7 @@ export default function TallyImport({ game, imports, isCoach }: {
     const storage_path = await saveOriginal(supabase, c.file);
     const { data: imp, error } = await supabase.from("tally_imports").insert({
       game_id: game.id, file_name: c.file.name, storage_path, kind: "box_csv",
-      row_count: preview.length, column_map: { ...map, side: sideCol || null }, raw: c.rows,
+      row_count: preview.length, column_map: { ...map, side: sideCol || null }, raw: c.report ?? { rows: c.rows },
     }).select("id").single();
     if (error) throw error;
 

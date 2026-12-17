@@ -6,6 +6,8 @@ import FilmPanel from "@/components/FilmPanel";
 import TallyImport from "@/components/TallyImport";
 import BoxScore from "@/components/BoxScore";
 import ClipBoard from "@/components/ClipBoard";
+import Lineups from "@/components/Lineups";
+import type { TallyReport } from "@/lib/tally";
 
 export default async function GamePage({ params }: PageProps<"/games/[id]">) {
   const { id } = await params;
@@ -24,6 +26,11 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
     ]);
   if (!game) notFound();
   const g = game as Game;
+  const lastBox = (imports ?? []).find((i) => i.kind === "box_csv");
+  const { data: boxImport } = lastBox
+    ? await supabase.from("tally_imports").select("raw").eq("id", lastBox.id).single()
+    : { data: null };
+  const report = (boxImport?.raw && "sections" in boxImport.raw ? boxImport.raw : null) as TallyReport | null;
   const isCoach = role === "coach";
 
   return (
@@ -48,6 +55,8 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
       <ClipBoard game={g} events={(events ?? []) as ClipEvent[]} playlists={playlists ?? []} isCoach={isCoach} />
 
       <BoxScore game={g} stats={(stats ?? []) as StatLine[]} />
+
+      <Lineups report={report} />
     </div>
   );
 }

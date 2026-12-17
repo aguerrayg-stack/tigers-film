@@ -21,6 +21,7 @@ export default function LoginPage() {
     if (error) return setMsg(error.message);
     if (mode === "up" && !data.session) return setMsg("Check your email to confirm, then sign in.");
     // Full page load: the router may hold a pre-sign-in redirect for "/".
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign("/");
   }
 
