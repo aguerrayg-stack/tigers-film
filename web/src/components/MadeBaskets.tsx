@@ -92,6 +92,34 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
     router.refresh();
   }
 
+  /**
+   * A +4 or more is two scores in one clip. Keep the first in this clip and add the
+   * second as its own event, cut 5 s longer so the second basket isn't cut off.
+   */
+  async function split(e: ClipEvent, first: number) {
+    const second = (e.points ?? 0) - first;
+    if (first < 1 || second < 1) return;
+    setBusy(true); setMsg(null);
+    const supabase = createClient();
+    const ex = e.extra ?? {};
+    const sideKey = e.side === "us" ? "score_us" : "score_opp";
+    const afterFirst = ex[sideKey] != null ? { ...ex, [sideKey]: (ex[sideKey] as number) - second } : ex;
+    const { error } = await supabase.from("events").update({ points: first, type: first === 1 ? "ft_made" : "made_fg", title: null, extra: afterFirst })
+      .eq("id", e.id);
+    const { error: e2 } = error ? { error } : await supabase.from("events").insert({
+      game_id: game.id, type: second === 1 ? "ft_made" : "made_fg", t_start_s: e.t_start_s, t_event_s: e.t_event_s,
+      t_end_s: Number(e.t_end_s) + 5, period: e.period, side: e.side, points: second, source: "auto",
+      confidence: e.confidence, clip_status: "pending", extra: ex,
+    });
+    if (!e2) {
+      await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
+      await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "cut_clips" });
+    }
+    setBusy(false);
+    setMsg(e2 ? e2.message : "Split in two. The second basket gets its own, longer clip in a minute.");
+    router.refresh();
+  }
+
   async function undo(e: ClipEvent) {
     await createClient().from("events").update({ confirmed_at: null, confirmed_by: null }).eq("id", e.id);
     router.refresh();
@@ -172,7 +200,7 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
           <div className="space-y-3">
             <ClipPlayer event={current} film={game} autoPlay />
             {current && <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick}
-              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} />}
+              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} />}
           </div>
           <div className="space-y-2">
             <div className="flex gap-1 text-xs">
@@ -208,17 +236,21 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
   );
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier }: {
+function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
+  onSplit: (e: ClipEvent, first: number) => void;
 }) {
   const { likely, rest, best } = suggest(e, scorers, left);
   const chosenKey = pick[e.id] ?? best?.key ?? "";
   const chosen = scorers.find((s) => s.key === chosenKey);
   const plays = PLAYS[e.points ?? 0] ?? [];
   const [play, setPlay] = useState<Play>(playOf(e));
+  const pts = e.points ?? 0;
+  const splits = pts > 3 ? [2, 3, 1].filter((a) => pts - a >= 1 && pts - a <= 3) : [];
+  const [first, setFirst] = useState(splits[0] ?? 2);
   const hidden = e.extra?.board_hidden_s ?? 0;
   const kindLeft = (s: Scorer) => {
     const r = left.get(s.key);
@@ -238,6 +270,15 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onC
       )}
       {(e.points ?? 0) > 3 && (
         <p className="text-xs text-amber-300">The score jumped by {e.points}, so this is probably two baskets in one clip.</p>
+      )}
+      {isCoach && splits.length > 0 && !e.confirmed_at && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>Split into two baskets:</span>
+          <select className="input w-auto" value={first} onChange={(ev) => setFirst(Number(ev.target.value))}>
+            {splits.map((a) => <option key={a} value={a}>+{a} then +{pts - a}</option>)}
+          </select>
+          <button className="btn" disabled={busy} onClick={() => onSplit(e, first)}>Split</button>
+        </div>
       )}
       {e.confirmed_at ? (
         <div className="flex items-center gap-3 text-sm">
