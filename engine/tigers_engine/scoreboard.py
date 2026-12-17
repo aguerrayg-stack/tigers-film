@@ -247,10 +247,11 @@ def clip_window(c: ScoreChange) -> tuple[float, float]:
     """Film seconds to clip for a score change.
 
     The scoreboard goes up a second or two after the ball goes in. Field goals get the
-    possession before it; free throws a shorter look. When the board was hidden for a
+    possession before it. A +1 is a free throw, and the clip starts early enough to
+    show the other attempt too, made or missed. When the board was hidden for a
     while, the clip widens to cover the gap (up to 30 s)."""
     after = 3.0
-    before = 6.0 if c.points == 1 else 10.0
+    before = 15.0 if c.points == 1 else 10.0
     start = c.t_first_after - before
     if c.gap > 4:
         start = max(c.t_last_before - 2.0, c.t_first_after - 30.0)

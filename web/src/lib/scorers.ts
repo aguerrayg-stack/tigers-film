@@ -1,4 +1,4 @@
-import type { ClipEvent, StatLine } from "./types";
+import type { ClipEvent, Play, StatLine } from "./types";
 
 /** Someone who can be credited with a basket: a Tally line, or the whole opponent when it was tracked team-only. */
 export type Scorer = {
@@ -26,10 +26,40 @@ export function scorersFrom(stats: StatLine[], opponent: string): Scorer[] {
   return out;
 }
 
-/** What an event counts as: a 2 or 3 from the field, or free throws (1, or a pair the coach marked). */
+/** The plays a score change of this size can be, default first. */
+export const PLAYS: Record<number, { play: Play; label: string }[]> = {
+  1: [
+    { play: "ft_1of2", label: "Free throw: made 1, missed 1" },
+    { play: "ft_1of1", label: "Free throw: made, no miss (and-one, or 1 of a 2 of 2)" },
+  ],
+  2: [
+    { play: "fg", label: "2-point basket" },
+    { play: "ft_2of2", label: "Free throws: made 2 of 2" },
+  ],
+  3: [
+    { play: "fg", label: "3-pointer" },
+    { play: "and_one", label: "And-one: basket + free throw" },
+  ],
+};
+
+export function playOf(e: Pick<ClipEvent, "points" | "extra">): Play {
+  if (e.extra?.play) return e.extra.play;
+  if (e.extra?.ft_pair) return "ft_2of2";
+  return PLAYS[e.points ?? 0]?.[0]?.play ?? "fg";
+}
+
+/** How a play uses up a scorer's Tally makes. */
+function uses(points: number, play: Play): { fg2: number; fg3: number; ft: number } {
+  if (play === "and_one") return { fg2: 1, fg3: 0, ft: 1 };
+  if (play.startsWith("ft")) return { fg2: 0, fg3: 0, ft: points };
+  return { fg2: points === 2 ? 1 : 0, fg3: points === 3 ? 1 : 0, ft: 0 };
+}
+
+/** What an event counts as by default: a 2 or 3 from the field, or free throws. */
 export function kindOf(e: Pick<ClipEvent, "points" | "extra">): "fg2" | "fg3" | "ft" | null {
-  if (e.extra?.ft_pair || e.points === 1) return "ft";
-  if (e.points === 2) return "fg2";
+  const play = playOf(e);
+  if (play.startsWith("ft") || e.points === 1) return "ft";
+  if (play === "and_one" || e.points === 2) return "fg2";
   if (e.points === 3) return "fg3";
   return null;
 }
@@ -39,9 +69,10 @@ export function remaining(scorers: Scorer[], events: ClipEvent[]) {
   const left = new Map(scorers.map((s) => [s.key, { fg2: s.fg2, fg3: s.fg3, ft: s.ft }]));
   for (const e of events) {
     if (!e.confirmed_at || !e.extra?.scorer_key) continue;
-    const r = left.get(e.extra.scorer_key), k = kindOf(e);
-    if (!r || !k) continue;
-    r[k] -= k === "ft" ? (e.points ?? 1) : 1;
+    const r = left.get(e.extra.scorer_key);
+    if (!r) continue;
+    const u = uses(e.points ?? 0, playOf(e));
+    r.fg2 -= u.fg2; r.fg3 -= u.fg3; r.ft -= u.ft;
   }
   return left;
 }

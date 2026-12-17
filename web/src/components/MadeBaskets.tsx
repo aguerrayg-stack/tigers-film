@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
-import { remaining, scorersFrom, suggest, type Scorer } from "@/lib/scorers";
-import type { ClipEvent, EngineJob, Game, StatLine } from "@/lib/types";
+import { PLAYS, playOf, remaining, scorersFrom, suggest, type Scorer } from "@/lib/scorers";
+import type { ClipEvent, EngineJob, Game, Play, StatLine } from "@/lib/types";
 import ClipPlayer from "./ClipPlayer";
 
 type Filter = "todo" | "us" | "opp" | "all";
@@ -55,15 +55,19 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
     router.refresh();
   }
 
-  async function confirm(e: ClipEvent, s: Scorer | undefined, ftPair = false) {
+  async function confirm(e: ClipEvent, s: Scorer | undefined, play: Play) {
     if (!s) return setMsg("Pick who scored first.");
     setBusy(true); setMsg(null);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    const extra = { ...(e.extra ?? {}), scorer_key: s.key, scorer_label: s.label, ft_pair: ftPair || undefined };
+    const { ft_pair: _old, ...rest } = e.extra ?? {};
+    void _old;
+    const extra = { ...rest, scorer_key: s.key, scorer_label: s.label, play };
+    const what = play === "ft_2of2" ? "2 of 2 FT" : play === "ft_1of2" ? "1 of 2 FT" : play === "ft_1of1" ? "FT"
+      : play === "and_one" ? "and-one" : `+${e.points}`;
     const { error } = await supabase.from("events").update({
-      jersey_read: s.jersey, title: `${s.label} ${ftPair ? "2 FT" : `+${e.points}`}`,
-      type: ftPair || e.points === 1 ? "ft_made" : "made_fg",
+      jersey_read: s.jersey, title: `${s.label} ${what}`,
+      type: play.startsWith("ft") ? "ft_made" : "made_fg",
       confirmed_at: new Date().toISOString(), confirmed_by: user?.id ?? null, extra,
     }).eq("id", e.id);
     setBusy(false);
@@ -191,12 +195,14 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
 function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; isCoach: boolean; busy: boolean;
-  onConfirm: (e: ClipEvent, s: Scorer | undefined, ftPair?: boolean) => void;
+  onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void;
 }) {
   const { likely, rest, best } = suggest(e, scorers, left);
   const chosenKey = pick[e.id] ?? best?.key ?? "";
   const chosen = scorers.find((s) => s.key === chosenKey);
+  const plays = PLAYS[e.points ?? 0] ?? [];
+  const [play, setPlay] = useState<Play>(playOf(e));
   const hidden = e.extra?.board_hidden_s ?? 0;
   const kindLeft = (s: Scorer) => {
     const r = left.get(s.key);
@@ -238,11 +244,13 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onC
                 </optgroup>
               )}
             </select>
-            <button className="btn" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen)}>Confirm</button>
+            <button className="btn" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen, play)}>Confirm</button>
           </div>
-          <div className="flex flex-wrap gap-2 text-xs">
-            {e.points === 2 && (
-              <button className="btn-ghost" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen, true)}>It was 2 free throws</button>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {plays.length > 1 && (
+              <select className="input w-auto text-xs" value={play} onChange={(ev) => setPlay(ev.target.value as Play)}>
+                {plays.map((p) => <option key={p.play} value={p.play}>{p.label}</option>)}
+              </select>
             )}
             <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
           </div>

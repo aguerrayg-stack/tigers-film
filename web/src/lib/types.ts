@@ -17,7 +17,9 @@ export type ClipEvent = {
 /** Facts the engine and the confirm screen keep on an event. */
 export type EventExtra = {
   score_us?: number; score_opp?: number; board_hidden_s?: number;
-  scorer_key?: string; scorer_label?: string; ft_pair?: boolean;
+  scorer_key?: string; scorer_label?: string;
+  /** What the coach said happened. ft_pair is the older name for ft_2of2. */
+  play?: Play; ft_pair?: boolean;
 };
 
 export type EngineJob = { id: string; kind: string; status: string; progress: number; message: string | null; created_at: string };
@@ -38,3 +40,5 @@ export const EVENT_LABEL: Record<string, string> = {
   made_fg: "Made FG", missed_fg: "Missed FG", ft_made: "FT made", ft_missed: "FT missed", turnover: "Turnover",
   off_rebound: "Off. rebound", def_rebound: "Def. rebound", steal: "Steal", block: "Block", foul: "Foul", coach_cut: "Coach cut",
 };
+
+export type Play = "fg" | "ft_2of2" | "ft_1of2" | "ft_1of1" | "and_one";
