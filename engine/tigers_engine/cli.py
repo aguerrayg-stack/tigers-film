@@ -1,0 +1,99 @@
+"""tigers-engine: setup | run | once | install-service | uninstall-service"""
+from __future__ import annotations
+
+import argparse
+import getpass
+import logging
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from . import config
+from .video import need_ffmpeg
+
+LABEL = "com.tigersfilm.engine"
+PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+
+
+def cmd_setup(_: argparse.Namespace) -> None:
+    print("Tigers Film engine setup. Values are saved to", config.CONFIG_FILE)
+    url = input("Supabase project URL (https://xxxx.supabase.co): ").strip()
+    key = getpass.getpass("Supabase secret key (Project Settings > API Keys; stays on this Mac): ").strip()
+    team = input("Team ID (shown on the app's Roster page): ").strip()
+    root = input(f"Film folder [{config.DEFAULT_ROOT}]: ").strip() or str(config.DEFAULT_ROOT)
+    config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config.CONFIG_FILE.write_text(
+        f"SUPABASE_URL={url}\nSUPABASE_SECRET_KEY={key}\nTEAM_ID={team}\nTIGERS_ROOT={root}\n"
+    )
+    os.chmod(config.CONFIG_FILE, 0o600)
+    inbox = Path(root).expanduser() / "Inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    print(f"Done. Drop game film into: {inbox}")
+
+
+def _engine():
+    from .worker import Engine
+    need_ffmpeg()
+    return Engine(config.load())
+
+
+def cmd_run(_: argparse.Namespace) -> None:
+    _engine().run_forever()
+
+
+def cmd_once(_: argparse.Namespace) -> None:
+    _engine().tick()
+
+
+def cmd_install_service(_: argparse.Namespace) -> None:
+    if sys.platform != "darwin":
+        raise SystemExit("install-service is for macOS. Elsewhere, run `tigers-engine run` under your own supervisor.")
+    exe = shutil.which("tigers-engine") or sys.argv[0]
+    logs = config.CONFIG_DIR / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    PLIST.parent.mkdir(parents=True, exist_ok=True)
+    path = os.environ.get("PATH", "") + ":/opt/homebrew/bin:/usr/local/bin"
+    PLIST.write_bytes(plistlib.dumps({
+        "Label": LABEL,
+        "ProgramArguments": [exe, "run"],
+        "RunAtLoad": True,
+        "KeepAlive": True,
+        "EnvironmentVariables": {"PATH": path},
+        "StandardOutPath": str(logs / "engine.log"),
+        "StandardErrorPath": str(logs / "engine.log"),
+        "ProcessType": "Background",
+    }))
+    subprocess.run(["launchctl", "unload", str(PLIST)], capture_output=True)
+    subprocess.run(["launchctl", "load", "-w", str(PLIST)], check=True)
+    print(f"Engine starts at login and is running now. Log: {logs / 'engine.log'}")
+
+
+def cmd_uninstall_service(_: argparse.Namespace) -> None:
+    if PLIST.exists():
+        subprocess.run(["launchctl", "unload", "-w", str(PLIST)], capture_output=True)
+        PLIST.unlink()
+    print("Engine service removed.")
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    p = argparse.ArgumentParser(prog="tigers-engine", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name, fn, help_ in [
+        ("setup", cmd_setup, "save Supabase settings and create the film inbox"),
+        ("run", cmd_run, "watch the inbox and run jobs until stopped"),
+        ("once", cmd_once, "scan the inbox and run queued jobs once"),
+        ("install-service", cmd_install_service, "start the engine automatically at login (macOS)"),
+        ("uninstall-service", cmd_uninstall_service, "stop starting at login"),
+    ]:
+        sub.add_parser(name, help=help_).set_defaults(fn=fn)
+    args = p.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

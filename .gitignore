@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env*.local
+.env
+*.egg-info/
+__pycache__/
+.venv/
+supabase/.temp/
+supabase/.branches/
+.DS_Store
