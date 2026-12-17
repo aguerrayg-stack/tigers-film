@@ -79,3 +79,25 @@ def thumbnail(src: Path, at_s: float, out: Path) -> Path:
         check=True,
     )
     return out
+
+
+def join(parts: list[Path], out: Path) -> Path:
+    """Join game film parts (e.g. 1st and 2nd half) into one file without re-encoding.
+    Falls back to re-encoding when the parts don't share a codec and size."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    listing = out.with_suffix(".parts.txt")
+    listing.write_text("".join("file '" + str(p.resolve()).replace("'", "'\\''") + "'\n" for p in parts))
+    try:
+        fast = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
+             "-i", str(listing), "-c", "copy", "-movflags", "+faststart", str(out)],
+        )
+        if fast.returncode != 0:
+            subprocess.run(
+                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
+                 "-i", str(listing)] + h264_encoder() + ["-c:a", "aac", "-movflags", "+faststart", str(out)],
+                check=True,
+            )
+    finally:
+        listing.unlink(missing_ok=True)
+    return out

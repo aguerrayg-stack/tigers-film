@@ -14,7 +14,7 @@ Full game film stays on the Mac. Only clips (each under 50 MB, the Supabase Free
 
 1. **Add game** in the app (date, opponent, score).
 2. **Import the Tiger Tally** CSV box score. Columns are matched automatically (`PTS`, `FG` as `5-11` or `FGM`/`FGA`, `3PM`, `OREB`, ...) and can be changed before saving. The Tally is the source of truth for stats; the app warns when its points don't match the final score. Old Tiger Film Room coach-cuts JSON files import too, as clips plus a playlist.
-3. **Drop the film** into `~/Movies/Tigers Film/Inbox` on the Mac. It shows up in the game's Film panel within a minute. Pick it and press **Use**.
+3. **Drop the film** into `~/Movies/Tigers Film/Inbox` on the Mac. Film split in parts (1st half, 2nd half)? Run `tigers-engine join <part1> <part2> --name "McAllen 2026-12-10"` to put one joined file in the inbox. It shows up in the game's Film panel within a minute. Pick it and press **Use**.
 4. The Mac cuts every clip and uploads it. Clips play on any phone; playlists auto-advance.
 
 ## Setup

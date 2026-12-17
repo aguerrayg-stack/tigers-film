@@ -48,6 +48,33 @@ def cmd_once(_: argparse.Namespace) -> None:
     _engine().tick()
 
 
+def cmd_join(args: argparse.Namespace) -> None:
+    from .video import join, probe
+    need_ffmpeg()
+    parts = [Path(p).expanduser() for p in args.parts]
+    for p in parts:
+        if not p.is_file():
+            raise SystemExit(f"Not found: {p}")
+    root = Path(os.environ.get("TIGERS_ROOT", config.DEFAULT_ROOT)).expanduser()
+    if config.CONFIG_FILE.exists():
+        for line in config.CONFIG_FILE.read_text().splitlines():
+            if line.startswith("TIGERS_ROOT="):
+                root = Path(line.split("=", 1)[1]).expanduser()
+    name = args.name or parts[0].stem.replace("First_Half", "Full").replace("first half", "full game")
+    # Build outside the inbox, then move in, so the engine never sees a half-written file.
+    tmp = root / ".work" / f"{name}.mp4"
+    print(f"Joining {len(parts)} parts...")
+    for p in parts:
+        d = probe(p).duration_s or 0
+        print(f"  {p.name}  {int(d // 60)}:{int(d % 60):02d}")
+    join(parts, tmp)
+    dest = root / "Inbox" / tmp.name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp.replace(dest)
+    d = probe(dest).duration_s or 0
+    print(f"Done: {dest} ({int(d // 60)}:{int(d % 60):02d}). It shows up in the app within a minute.")
+
+
 def cmd_install_service(_: argparse.Namespace) -> None:
     if sys.platform != "darwin":
         raise SystemExit("install-service is for macOS. Elsewhere, run `tigers-engine run` under your own supervisor.")
@@ -87,10 +114,15 @@ def main() -> None:
         ("setup", cmd_setup, "save Supabase settings and create the film inbox"),
         ("run", cmd_run, "watch the inbox and run jobs until stopped"),
         ("once", cmd_once, "scan the inbox and run queued jobs once"),
+        ("join", cmd_join, "join film parts (1st half, 2nd half) into one file in the inbox"),
         ("install-service", cmd_install_service, "start the engine automatically at login (macOS)"),
         ("uninstall-service", cmd_uninstall_service, "stop starting at login"),
     ]:
-        sub.add_parser(name, help=help_).set_defaults(fn=fn)
+        sp = sub.add_parser(name, help=help_)
+        sp.set_defaults(fn=fn)
+        if name == "join":
+            sp.add_argument("parts", nargs="+", help="film files in game order (drag them into Terminal)")
+            sp.add_argument("--name", help="name for the joined file, without extension")
     args = p.parse_args()
     args.fn(args)
 
