@@ -31,6 +31,7 @@ export async function getSession() {
     .from("team_members")
     .select("role, teams(id, name, short_name)")
     .eq("user_id", user.id)
+    .order("created_at")
     .limit(1)
     .maybeSingle();
   const team = (member?.teams ?? null) as unknown as { id: string; name: string; short_name: string | null } | null;
