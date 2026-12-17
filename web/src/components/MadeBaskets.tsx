@@ -8,13 +8,19 @@ import { PLAYS, playOf, remaining, scorersFrom, suggest, type Scorer } from "@/l
 import type { ClipEvent, EngineJob, Game, Play, StatLine } from "@/lib/types";
 import ClipPlayer from "./ClipPlayer";
 
-type Filter = "todo" | "us" | "opp" | "all";
+type Filter = "todo" | "us" | "opp" | "all" | "removed";
+
+/** The last change, so one press of Undo can take it back. */
+type LastAction =
+  | { kind: "confirm"; id: string; label: string }
+  | { kind: "reject"; id: string }
+  | { kind: "split"; id: string; before: ClipEvent; newId: string };
 
 /**
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events, stats, job, ourName, isCoach }: {
+export default function MadeBaskets({ game, events: allEvents, stats, job, ourName, isCoach }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; ourName: string; isCoach: boolean;
 }) {
   const router = useRouter();
@@ -23,6 +29,9 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [last, setLast] = useState<LastAction | null>(null);
+  const events = allEvents.filter((e) => !e.extra?.rejected);
+  const removed = allEvents.filter((e) => e.extra?.rejected);
 
   const running = job?.status === "queued" || job?.status === "running";
   useEffect(() => {
@@ -33,9 +42,9 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
 
   const scorers = useMemo(() => scorersFrom(stats, game.opponent), [stats, game.opponent]);
   const left = useMemo(() => remaining(scorers, events), [scorers, events]);
-  const shown = events.filter((e) =>
+  const shown = filter === "removed" ? removed : events.filter((e) =>
     filter === "all" ? true : filter === "todo" ? !e.confirmed_at : e.side === filter);
-  const current = events.find((e) => e.id === sel) ?? shown[0] ?? null;
+  const current = allEvents.find((e) => e.id === sel && shown.includes(e)) ?? shown[0] ?? null;
   const confirmed = events.filter((e) => e.confirmed_at).length;
 
   function nextAfter(id: string) {
@@ -72,6 +81,7 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
     }).eq("id", e.id);
     setBusy(false);
     if (error) return setMsg(error.message);
+    setLast({ kind: "confirm", id: e.id, label: s.label });
     setSel(nextAfter(e.id)?.id ?? null);
     router.refresh();
   }
@@ -106,12 +116,13 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
     const afterFirst = ex[sideKey] != null ? { ...ex, [sideKey]: (ex[sideKey] as number) - second } : ex;
     const { error } = await supabase.from("events").update({ points: first, type: first === 1 ? "ft_made" : "made_fg", title: null, extra: afterFirst })
       .eq("id", e.id);
-    const { error: e2 } = error ? { error } : await supabase.from("events").insert({
+    const { data: added, error: e2 } = error ? { data: null, error } : await supabase.from("events").insert({
       game_id: game.id, type: second === 1 ? "ft_made" : "made_fg", t_start_s: e.t_start_s, t_event_s: e.t_event_s,
       t_end_s: Number(e.t_end_s) + 5, period: e.period, side: e.side, points: second, source: "auto",
       confidence: e.confidence, clip_status: "pending", extra: ex,
-    });
-    if (!e2) {
+    }).select("id").single();
+    if (!e2 && added) {
+      setLast({ kind: "split", id: e.id, before: e, newId: added.id });
       await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
       await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "cut_clips" });
     }
@@ -127,7 +138,34 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
 
   async function notABasket(e: ClipEvent) {
     setSel(nextAfter(e.id)?.id ?? null);
-    await createClient().from("events").delete().eq("id", e.id);
+    await createClient().from("events").update({ extra: { ...(e.extra ?? {}), rejected: true } }).eq("id", e.id);
+    setLast({ kind: "reject", id: e.id });
+    router.refresh();
+  }
+
+  async function putBack(e: ClipEvent) {
+    const { rejected: _r, ...rest } = e.extra ?? {};
+    void _r;
+    await createClient().from("events").update({ extra: rest }).eq("id", e.id);
+    router.refresh();
+  }
+
+  /** Take back the last confirm, split or "Not a basket". */
+  async function undoLast() {
+    if (!last) return;
+    setBusy(true);
+    const supabase = createClient();
+    const e = allEvents.find((x) => x.id === last.id);
+    if (last.kind === "confirm" && e) await undo(e);
+    if (last.kind === "reject" && e) await putBack(e);
+    if (last.kind === "split") {
+      const b = last.before;
+      await supabase.from("events").delete().eq("id", last.newId);
+      await supabase.from("events").update({ points: b.points, type: b.type, title: b.title, extra: b.extra ?? null }).eq("id", b.id);
+    }
+    setSel(last.id);
+    setLast(null);
+    setBusy(false);
     router.refresh();
   }
 
@@ -175,6 +213,11 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
         <h2 className="text-lg font-semibold">Made baskets <span className="muted">({confirmed}/{events.length} confirmed)</span></h2>
         {isCoach && (
           <div className="ml-auto flex gap-2">
+            {last && (
+              <button className="btn-ghost" disabled={busy} onClick={undoLast}>
+                ↶ Undo {last.kind === "confirm" ? `confirm (${last.label})` : last.kind === "split" ? "split" : "\"Not a basket\""}
+              </button>
+            )}
             <button className="btn-ghost" disabled={busy || running || game.film_source !== "mac"} onClick={findMakes}>
               {events.length ? "Find again" : "Find made baskets"}
             </button>
@@ -200,14 +243,14 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
           <div className="space-y-3">
             <ClipPlayer event={current} film={game} autoPlay />
             {current && <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick}
-              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} />}
+              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack} />}
           </div>
           <div className="space-y-2">
             <div className="flex gap-1 text-xs">
-              {(["todo", "us", "opp", "all"] as Filter[]).map((f) => (
+              {(["todo", "us", "opp", "all", ...(removed.length ? ["removed"] : [])] as Filter[]).map((f) => (
                 <button key={f} onClick={() => setFilter(f)}
                   className={`rounded px-2 py-1 ${filter === f ? "bg-accent text-black" : "bg-white/5 hover:bg-white/10"}`}>
-                  {f === "todo" ? "To check" : f === "us" ? ourName : f === "opp" ? game.opponent : "All"}
+                  {f === "todo" ? "To check" : f === "us" ? ourName : f === "opp" ? game.opponent : f === "removed" ? `Not baskets (${removed.length})` : "All"}
                 </button>
               ))}
             </div>
@@ -236,12 +279,12 @@ export default function MadeBaskets({ game, events, stats, job, ourName, isCoach
   );
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit }: {
+function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
-  onSplit: (e: ClipEvent, first: number) => void;
+  onSplit: (e: ClipEvent, first: number) => void; onPutBack: (e: ClipEvent) => void;
 }) {
   const { likely, rest, best } = suggest(e, scorers, left);
   const chosenKey = pick[e.id] ?? best?.key ?? "";
@@ -271,7 +314,13 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onC
       {(e.points ?? 0) > 3 && (
         <p className="text-xs text-amber-300">The score jumped by {e.points}, so this is probably two baskets in one clip.</p>
       )}
-      {isCoach && splits.length > 0 && !e.confirmed_at && (
+      {e.extra?.rejected ? (
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-white/60">Marked as not a basket.</span>
+          {isCoach && <button className="btn-ghost" onClick={() => onPutBack(e)}>Put back</button>}
+        </div>
+      ) : null}
+      {isCoach && splits.length > 0 && !e.confirmed_at && !e.extra?.rejected && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span>Split into two baskets:</span>
           <select className="input w-auto" value={first} onChange={(ev) => setFirst(Number(ev.target.value))}>
@@ -280,10 +329,10 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onC
           <button className="btn" disabled={busy} onClick={() => onSplit(e, first)}>Split</button>
         </div>
       )}
-      {e.confirmed_at ? (
+      {e.extra?.rejected ? null : e.confirmed_at ? (
         <div className="flex items-center gap-3 text-sm">
           <span className="text-emerald-400">✓ {e.extra?.scorer_label}</span>
-          {isCoach && <button className="btn-ghost" onClick={() => onUndo(e)}>Change</button>}
+          {isCoach && <button className="btn-ghost" onClick={() => onUndo(e)}>Undo confirm</button>}
         </div>
       ) : isCoach ? (
         <div className="space-y-2">

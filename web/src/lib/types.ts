@@ -20,6 +20,8 @@ export type EventExtra = {
   scorer_key?: string; scorer_label?: string;
   /** What the coach said happened. ft_pair is the older name for ft_2of2. */
   play?: Play; ft_pair?: boolean;
+  /** Coach said this clip is not a basket. Kept so it can be put back. */
+  rejected?: boolean;
 };
 
 export type EngineJob = { id: string; kind: string; status: string; progress: number; message: string | null; created_at: string };
