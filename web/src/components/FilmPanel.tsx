@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
@@ -27,6 +27,13 @@ export default function FilmPanel({ game, files, beats, isCoach }: {
   const [yt, setYt] = useState(game.film_source === "youtube" ? game.film_url ?? "" : "");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // While the Mac is working, refresh the page every 10 s so new clips and status show up.
+  const working = game.film_status === "waiting" || game.film_status === "processing";
+  useEffect(() => {
+    if (!working) return;
+    const t = setInterval(() => router.refresh(), 10_000);
+    return () => clearInterval(t);
+  }, [working, router]);
   const linked = files.find((f) => f.id === game.film_file_id);
   // eslint-disable-next-line react-hooks/purity -- staleness check at render time is fine here
   const online = beats.filter((b) => Date.now() - new Date(b.seen_at).getTime() < 3 * 60_000);
