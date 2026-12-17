@@ -1,0 +1,268 @@
+"""Find made baskets by reading the scoreboard in the film.
+
+The game film has a picture of the gym's LED scoreboard in a fixed spot. We grab
+that spot twice a second, read the HOME and AWAY scores and the period off the
+seven-segment digits, clean the readings up, and turn every score change into a
+made-basket event: when it happened, which team, and how many points.
+
+No Tally timing is needed, so it still works when the Tally clock was started late.
+"""
+from __future__ import annotations
+
+import logging
+import platform
+import subprocess
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterator
+
+import numpy as np
+
+log = logging.getLogger("tigers_engine")
+
+# Segment boxes inside a digit, as fractions of its width and height (x0, x1, y0, y1).
+SEGMENTS = {
+    "a": (0.3, 0.7, 0.0, 0.15), "b": (0.7, 1.0, 0.18, 0.4), "c": (0.7, 1.0, 0.6, 0.82),
+    "d": (0.3, 0.7, 0.85, 1.0), "e": (0.0, 0.3, 0.6, 0.82), "f": (0.0, 0.3, 0.18, 0.4),
+    "g": (0.3, 0.7, 0.4, 0.6),
+}
+SEG_ORDER = "abcdefg"
+# This board draws 9 without the bottom bar.
+DIGITS = {0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc", 8: "abcdefg", 9: "abcfg"}
+_PATTERNS = {d: np.array([s in p for s in SEG_ORDER]) for d, p in DIGITS.items()}
+BLANK = -2  # digit is dark (a leading zero that isn't shown)
+
+
+@dataclass
+class Layout:
+    """Where the scoreboard is. Coordinates are for 1920x1080 film; other sizes are scaled."""
+    crop: tuple[int, int, int, int] = (0, 875, 330, 200)  # x, y, w, h of the scoreboard picture
+    # Digit boxes inside the crop: x0, x1, y0, y1
+    home_tens: tuple[int, int, int, int] = (39, 59, 80, 116)
+    home_ones: tuple[int, int, int, int] = (65, 86, 80, 116)
+    away_tens: tuple[int, int, int, int] = (250, 271, 80, 116)
+    away_ones: tuple[int, int, int, int] = (277, 298, 80, 116)
+    period: tuple[int, int, int, int] = (152, 170, 83, 109)
+    fps: float = 2.0
+
+    @classmethod
+    def from_json(cls, data: dict | None) -> "Layout":
+        if not data:
+            return cls()
+        known = {k: tuple(v) if isinstance(v, list) else v for k, v in data.items() if k in cls.__dataclass_fields__}
+        return cls(**known)
+
+    def cells(self) -> list[tuple[int, int, int, int]]:
+        return [self.home_tens, self.home_ones, self.away_tens, self.away_ones, self.period]
+
+
+@dataclass
+class ScoreChange:
+    side: str            # "home" or "away"
+    before: int
+    after: int
+    t_last_before: float  # last time the old score was seen (film seconds)
+    t_first_after: float  # first time the new score was seen
+    period: int | None
+
+    @property
+    def points(self) -> int:
+        return self.after - self.before
+
+    @property
+    def gap(self) -> float:
+        return self.t_first_after - self.t_last_before
+
+
+@dataclass
+class Timeline:
+    times: np.ndarray
+    home: list[int | None]
+    away: list[int | None]
+    period: list[int | None]
+    changes: list[ScoreChange] = field(default_factory=list)
+    readable: float = 0.0  # share of frames where both scores could be read
+
+    def final(self) -> tuple[int, int]:
+        h = [c.after for c in self.changes if c.side == "home"]
+        a = [c.after for c in self.changes if c.side == "away"]
+        return (h[-1] if h else 0, a[-1] if a else 0)
+
+
+# ---------- reading frames ----------
+
+def frames(src: Path, layout: Layout, width: int, height: int) -> Iterator[np.ndarray]:
+    """Yield the scoreboard crop (H x W x 3, uint8) at layout.fps from the film.
+
+    lagfun keeps each pixel's recent peak, so LED digits that flicker between
+    video frames still come through lit."""
+    x, y, w, h = layout.crop
+    scale = ""
+    if (width, height) != (1920, 1080):
+        scale = "scale=1920:1080,"
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    if platform.system() == "Darwin":
+        cmd += ["-hwaccel", "videotoolbox"]
+    cmd += ["-i", str(src), "-an", "-vf", f"{scale}crop={w}:{h}:{x}:{y},lagfun=decay=0.85,fps={layout.fps}",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:"]
+    size = w * h * 3
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    assert proc.stdout
+    try:
+        while True:
+            buf = proc.stdout.read(size)
+            if len(buf) < size:
+                break
+            yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
+    finally:
+        proc.stdout.close()
+        proc.wait()
+
+
+def segment_levels(img: np.ndarray, layout: Layout) -> np.ndarray:
+    """Brightness of each segment of each digit: shape (5 digits, 7 segments).
+
+    Lit LED segments are near white; unlit ones are dim grey on a blue board, so the
+    green channel separates them best."""
+    g = img[..., 1]
+    out = np.zeros((5, 7), np.float32)
+    for k, (x0, x1, y0, y1) in enumerate(layout.cells()):
+        w, h = x1 - x0, y1 - y0
+        for s, name in enumerate(SEG_ORDER):
+            sx0, sx1, sy0, sy1 = SEGMENTS[name]
+            X0 = int(round(x0 + sx0 * w)); X1 = max(X0 + 1, int(round(x0 + sx1 * w)))
+            Y0 = int(round(y0 + sy0 * h)); Y1 = max(Y0 + 1, int(round(y0 + sy1 * h)))
+            out[k, s] = np.percentile(g[Y0:Y1, X0:X1], 85)
+    return out
+
+
+def read_digit(levels: np.ndarray) -> int | None:
+    """One digit from its 7 segment levels. None when it can't be read.
+
+    The board's LEDs flicker, so the camera sometimes catches a digit half lit; those
+    frames come back as None and the cleanup step fills the gaps."""
+    top = float(levels.max())
+    if top < 90:
+        return BLANK
+    if top < 150:
+        return None
+    lit = levels > max(75.0, 0.5 * top)
+    ranked = sorted((int((lit != p).sum()), d) for d, p in _PATTERNS.items())
+    if ranked[0][0] == 0:
+        return ranked[0][1]
+    if ranked[0][0] == 1 and ranked[1][0] > 1:
+        return ranked[0][1]
+    return None
+
+
+def read_score(tens: int | None, ones: int | None) -> int | None:
+    if ones is None or ones == BLANK or tens is None:
+        return None
+    return ones if tens == BLANK else tens * 10 + ones
+
+
+# ---------- cleanup ----------
+
+def _runs(values: list[int | None], min_len: int = 3) -> list[tuple[int, int, int, int]]:
+    """Runs of the same reading: (value, first index, last index, how many readings)."""
+    out, cur, start, last, n = [], None, 0, 0, 0
+    for i, v in enumerate(values):
+        if v is None:
+            continue
+        if v == cur:
+            n += 1; last = i
+            continue
+        if cur is not None and n >= min_len:
+            out.append((cur, start, last, n))
+        cur, start, last, n = v, i, i, 1
+    if cur is not None and n >= min_len:
+        out.append((cur, start, last, n))
+    return out
+
+
+def _monotonic(runs: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
+    """Scores only go up. Keep the best-supported chain of runs that never goes down."""
+    n = len(runs)
+    if not n:
+        return []
+    best = [r[3] for r in runs]
+    prev = [-1] * n
+    for j in range(n):
+        for i in range(j):
+            if runs[i][0] <= runs[j][0] and best[i] + runs[j][3] > best[j]:
+                best[j] = best[i] + runs[j][3]; prev[j] = i
+    j = int(np.argmax(best)); chain = []
+    while j >= 0:
+        chain.append(runs[j]); j = prev[j]
+    merged: list[tuple[int, int, int, int]] = []
+    for v, s, e, c in reversed(chain):
+        if merged and merged[-1][0] == v:
+            merged[-1] = (v, merged[-1][1], e, merged[-1][3] + c)
+        else:
+            merged.append((v, s, e, c))
+    return merged
+
+
+def _period_at(periods: list[int | None], i: int, span: int = 60) -> int | None:
+    near = Counter(p for p in periods[max(0, i - span): i + span] if p not in (None, BLANK) and 1 <= p <= 8)
+    return near.most_common(1)[0][0] if near else None
+
+
+def build_timeline(levels: list[np.ndarray], fps: float) -> Timeline:
+    home, away, per = [], [], []
+    for lv in levels:
+        d = [read_digit(lv[k]) for k in range(5)]
+        home.append(read_score(d[0], d[1]))
+        away.append(read_score(d[2], d[3]))
+        per.append(d[4] if d[4] not in (BLANK,) else None)
+    times = np.arange(len(levels)) / fps
+    tl = Timeline(times=times, home=home, away=away, period=per)
+    tl.readable = float(np.mean([h is not None and a is not None for h, a in zip(home, away)])) if levels else 0.0
+    for side, vals in (("home", home), ("away", away)):
+        chain = _monotonic(_runs(vals))
+        if chain and chain[0][0] != 0:
+            chain.insert(0, (0, 0, 0, 0))  # film started after the first basket
+        for a, b in zip(chain, chain[1:]):
+            # First single reading of the new score after the old one was last seen
+            first = next((i for i in range(a[2] + 1, b[1] + 1) if vals[i] == b[0]), b[1])
+            tl.changes.append(ScoreChange(side, a[0], b[0], float(times[a[2]]), float(times[first]), _period_at(per, first)))
+    tl.changes.sort(key=lambda c: c.t_first_after)
+    return tl
+
+
+def read_film(src: Path, layout: Layout, width: int, height: int, duration: float | None = None,
+              progress: Callable[[float], None] | None = None) -> Timeline:
+    levels = []
+    for n, img in enumerate(frames(src, layout, width, height)):
+        levels.append(segment_levels(img, layout))
+        if progress and duration and n % 600 == 0:
+            progress(min(0.99, n / layout.fps / duration))
+    return build_timeline(levels, layout.fps)
+
+
+# ---------- clip windows ----------
+
+def clip_window(c: ScoreChange) -> tuple[float, float]:
+    """Film seconds to clip for a score change.
+
+    The scoreboard goes up a second or two after the ball goes in. Field goals get the
+    possession before it; free throws a shorter look. When the board was hidden for a
+    while, the clip widens to cover the gap (up to 30 s)."""
+    after = 3.0
+    before = 6.0 if c.points == 1 else 10.0
+    start = c.t_first_after - before
+    if c.gap > 4:
+        start = max(c.t_last_before - 2.0, c.t_first_after - 30.0)
+        start = min(start, c.t_first_after - before)
+    return max(0.0, start), c.t_first_after + after
+
+
+def confidence(c: ScoreChange) -> float:
+    if c.points < 1 or c.points > 3:
+        return 0.3
+    if c.gap <= 2:
+        return 0.95
+    if c.gap <= 8:
+        return 0.8
+    return 0.6

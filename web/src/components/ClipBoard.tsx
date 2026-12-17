@@ -52,7 +52,7 @@ export default function ClipBoard({ game, events, playlists, isCoach }: {
 
   return (
     <section className="card">
-      <h2 className="mb-3 text-lg font-semibold">Clips <span className="muted">({events.length})</span></h2>
+      <h2 className="mb-3 text-lg font-semibold">Coach clips <span className="muted">({events.length})</span></h2>
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         <div className="space-y-3">
           <ClipPlayer event={current} film={game} />

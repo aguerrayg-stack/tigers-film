@@ -9,7 +9,7 @@ import type { EngineFile, Game } from "@/lib/types";
 const STATUS: Record<Game["film_status"], string> = {
   none: "No film linked yet.",
   waiting: "Waiting for your Mac to start.",
-  processing: "Your Mac is cutting clips.",
+  processing: "Your Mac is working on the film.",
   ready: "Clips are ready.",
   error: "Something went wrong on the Mac.",
 };
@@ -35,8 +35,15 @@ export default function FilmPanel({ game, files, beats, isCoach }: {
     return () => clearInterval(t);
   }, [working, router]);
   const linked = files.find((f) => f.id === game.film_file_id);
-  // eslint-disable-next-line react-hooks/purity -- staleness check at render time is fine here
-  const online = beats.filter((b) => Date.now() - new Date(b.seen_at).getTime() < 3 * 60_000);
+  // Read the clock after the page loads, not while it is being rendered.
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const first = setTimeout(tick, 0);
+    const t = setInterval(tick, 30_000);
+    return () => { clearTimeout(first); clearInterval(t); };
+  }, [beats]);
+  const online = now == null ? [] : beats.filter((b) => now - new Date(b.seen_at).getTime() < 3 * 60_000);
 
   async function linkMacFile() {
     if (!fileId) return;
@@ -48,7 +55,8 @@ export default function FilmPanel({ game, files, beats, isCoach }: {
       film_duration_s: f?.duration_s ?? null, film_message: null,
     }).eq("id", game.id);
     if (!error) {
-      const { error: jobErr } = await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "cut_clips" });
+      // Read the scoreboard for made baskets, then cut every clip.
+      const { error: jobErr } = await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "find_makes" });
       if (jobErr) setErr(jobErr.message);
     } else setErr(error.message);
     setBusy(false);

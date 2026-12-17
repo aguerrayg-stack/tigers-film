@@ -15,7 +15,19 @@ Full game film stays on the Mac. Only clips (each under 50 MB, the Supabase Free
 1. **Add game** in the app (date, opponent, score).
 2. **Import the Tiger Tally** CSV box score. Columns are matched automatically (`PTS`, `FG` as `5-11` or `FGM`/`FGA`, `3PM`, `OREB`, ...) and can be changed before saving. The Tally is the source of truth for stats; the app warns when its points don't match the final score. Old Tiger Film Room coach-cuts JSON files import too, as clips plus a playlist.
 3. **Drop the film** into `~/Movies/Tigers Film/Inbox` on the Mac. Film split in parts (1st half, 2nd half)? Run `tigers-engine join <part1> <part2> --name "McAllen 2026-12-10"` to put one joined file in the inbox. It shows up in the game's Film panel within a minute. Pick it and press **Use**.
-4. The Mac cuts every clip and uploads it. Clips play on any phone; playlists auto-advance.
+4. The Mac reads the scoreboard in the film and turns every score change into a made-basket clip (see below), then cuts every clip and uploads it. Clips play on any phone; playlists auto-advance.
+5. In **Made baskets**, watch each clip and pick who scored. The Tally suggests the players who still have makes of that kind left (a 3 only suggests players with threes). **Make player playlists** builds one playlist per scorer.
+
+## Made baskets from the scoreboard
+
+The film has a picture of the gym's LED scoreboard in the bottom-left corner. The engine samples it twice a second (`engine/tigers_engine/scoreboard.py`), reads the HOME and AWAY scores and the period off the seven-segment digits, drops misreads (scores only go up), and makes an event for each change: when, which team, +1/+2/+3, and the score after. No Tally timing is used, so a late Tally clock doesn't matter. Which side is us comes from the final score, or home/away.
+
+- The clip runs from about 10 s before the scoreboard changes to 3 s after (6 s before for a free throw).
+- When the scoreboard was dark for a while before a change, the clip widens to cover the gap (up to 30 s) and is flagged `!`.
+- A +2 can be two free throws; the confirm screen has a button for that. A +4 means two scores landed in one gap.
+- A film with the scoreboard somewhere else: set `games.scoreboard` to a JSON layout (see `Layout` in `scoreboard.py`).
+
+Tested on Tigers at McAllen (12/10): 54 score changes, final 56-53, every quarter total matches the Tally.
 
 ## Setup
 
@@ -45,6 +57,7 @@ pipx install ./engine
 tigers-engine setup            # Supabase URL, secret key, Team ID
 tigers-engine install-service  # starts now and at every login
 ```
+Update the engine later with `uv tool install --force "git+https://github.com/aguerrayg-stack/tigers-film#subdirectory=engine"` and then `tigers-engine install-service` again to restart it.
 The secret key stays in `~/.tigers-film/engine.env` (readable only by you) and is never put in the app. Log: `~/.tigers-film/logs/engine.log`. On Apple Silicon the engine uses the Mac's hardware H.264 encoder.
 
 ## Local development
@@ -56,7 +69,7 @@ pipx install -e ./engine && TIGERS_ROOT=/tmp/tf tigers-engine once
 
 ## Roadmap
 1. ✅ Upload, film on the Mac, game list, Tiger Tally import, clips, playlists (this build)
-2. Made-basket clips matched to the Tally scoring order, with a coach confirm screen
+2. ✅ Made-basket clips found on the scoreboard, Tally-suggested scorers, coach confirm screen, player playlists
 3. Overlays on real film
 4. Player tracking (YOLO26 + ByteTrack, Core ML on the Mac) and a 2D court map
 5. Play-type and defensive tags, shot charts

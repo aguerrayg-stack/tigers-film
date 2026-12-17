@@ -11,7 +11,16 @@ export type ClipEvent = {
   t_start_s: number; t_event_s: number | null; t_end_s: number;
   period: number | null; side: "us" | "opp" | null; jersey_read: string | null; points: number | null;
   source: string; clip_path: string | null; clip_status: string; player_id: string | null;
+  confidence?: number | null; confirmed_at?: string | null; extra?: EventExtra | null;
 };
+
+/** Facts the engine and the confirm screen keep on an event. */
+export type EventExtra = {
+  score_us?: number; score_opp?: number; board_hidden_s?: number;
+  scorer_key?: string; scorer_label?: string; ft_pair?: boolean;
+};
+
+export type EngineJob = { id: string; kind: string; status: string; progress: number; message: string | null; created_at: string };
 
 export type EngineFile = {
   id: string; host: string; file_name: string; size_bytes: number | null; duration_s: number | null;

@@ -14,6 +14,7 @@ from supabase import Client, create_client
 
 from . import __version__
 from .config import Config
+from .scoreboard import Layout, clip_window, confidence, read_film
 from .video import VIDEO_EXT, cut_clip, probe, thumbnail
 
 log = logging.getLogger("tigers_engine")
@@ -109,6 +110,8 @@ class Engine:
         try:
             if job["kind"] == "cut_clips":
                 msg = self.cut_clips(job)
+            elif job["kind"] == "find_makes":
+                msg = self.find_makes(job)
             else:
                 msg = f"Job kind {job['kind']} is not built yet."
             self.db.table("engine_jobs").update(
@@ -120,10 +123,11 @@ class Engine:
             if job.get("game_id"):
                 self.db.table("games").update({"film_status": "error", "film_message": str(e)[:300]}).eq("id", job["game_id"]).execute()
 
-    def cut_clips(self, job: dict) -> str:
+    def _film(self, job: dict) -> tuple[dict, dict, Path] | None:
+        """The game and its film file on this Mac, or None if the game has no Mac film."""
         game = self.db.table("games").select("*").eq("id", job["game_id"]).single().execute().data
         if game["film_source"] != "mac" or not game["film_file_id"]:
-            return "Game has no Mac film linked."
+            return None
         f = self.db.table("engine_files").select("*").eq("id", game["film_file_id"]).single().execute().data
         if f["host"] != self.cfg.host:
             # The film is on another Mac; hand the job back for that one.
@@ -132,6 +136,86 @@ class Engine:
         src = Path(f["local_path"])
         if not src.exists():
             raise RuntimeError(f"{src.name} is no longer in the inbox on {self.cfg.host}.")
+        return game, f, src
+
+    def find_makes(self, job: dict) -> str:
+        """Read the scoreboard in the film, add a made-basket event for every score change, cut the clips."""
+        film = self._film(job)
+        if not film:
+            return "Game has no Mac film linked."
+        game, f, src = film
+        self.db.table("games").update({"film_status": "processing", "film_message": "Reading the scoreboard…"}).eq("id", game["id"]).execute()
+
+        def progress(x: float) -> None:
+            self.db.table("engine_jobs").update({"progress": round(x * 0.5, 3)}).eq("id", job["id"]).execute()
+
+        log.info("Reading the scoreboard in %s", src.name)
+        tl = read_film(src, Layout.from_json(game.get("scoreboard")), f.get("width") or 1920, f.get("height") or 1080,
+                       f.get("duration_s"), progress)
+        if tl.readable < 0.1 or not tl.changes:
+            msg = "Couldn't read a scoreboard in this film, so no made baskets were found."
+            self.db.table("games").update({"film_status": "ready", "film_message": msg}).eq("id", game["id"]).execute()
+            return msg
+
+        home_final, away_final = tl.final()
+        us = our_side(game, home_final, away_final)
+
+        # Start over on anything found automatically that the coach hasn't confirmed yet.
+        old = (self.db.table("events").select("id, clip_path").eq("game_id", game["id"]).eq("source", "auto")
+               .is_("confirmed_at", "null").execute().data)
+        if old:
+            paths = [r["clip_path"] for r in old if r.get("clip_path")]
+            if paths:
+                try:
+                    self.db.storage.from_("clips").remove(paths)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("Couldn't remove old clips: %s", e)
+            self.db.table("events").delete().in_("id", [r["id"] for r in old]).execute()
+        kept = (self.db.table("events").select("t_event_s, side").eq("game_id", game["id"]).eq("source", "auto")
+                .execute().data)
+        kept_keys = {(r["side"], round(float(r["t_event_s"] or 0))) for r in kept}
+
+        score = {"home": 0, "away": 0}
+        rows = []
+        for c in tl.changes:
+            score[c.side] = c.after
+            side = "us" if c.side == us else "opp"
+            if (side, round(c.t_first_after)) in kept_keys:
+                continue
+            start, end = clip_window(c)
+            pts = c.points
+            rows.append({
+                "game_id": game["id"], "type": "ft_made" if pts == 1 else "made_fg",
+                "title": None if 1 <= pts <= 3 else f"+{pts}: probably two scores",
+                "t_start_s": round(start, 2), "t_event_s": round(c.t_first_after, 2), "t_end_s": round(end, 2),
+                "period": c.period, "side": side, "points": pts, "source": "auto", "confidence": confidence(c),
+                "clip_status": "pending",
+                "extra": {
+                    "score_us": score[us], "score_opp": score["away" if us == "home" else "home"],
+                    "board_hidden_s": round(c.gap, 1),
+                },
+            })
+        for i in range(0, len(rows), 100):
+            self.db.table("events").insert(rows[i:i + 100]).execute()
+
+        us_final, opp_final = (home_final, away_final) if us == "home" else (away_final, home_final)
+        notes = [f"Found {len(rows)} made baskets on the scoreboard (final {us_final}-{opp_final})."]
+        if game.get("our_score") is not None and (game["our_score"], game.get("opp_score")) != (us_final, opp_final):
+            notes.append(f"The game says {game['our_score']}-{game.get('opp_score')}, so a score change may have been missed.")
+        hidden = sum(1 for c in tl.changes if c.gap > 4)
+        if hidden:
+            notes.append(f"For {hidden} of them the scoreboard was dark for a while, so those clips are longer.")
+        msg = " ".join(notes)
+        log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
+        self.cut_clips(job, film=film, progress_from=0.5)
+        self.db.table("games").update({"film_message": msg}).eq("id", game["id"]).execute()
+        return msg
+
+    def cut_clips(self, job: dict, film: tuple[dict, dict, Path] | None = None, progress_from: float = 0.0) -> str:
+        film = film or self._film(job)
+        if not film:
+            return "Game has no Mac film linked."
+        game, f, src = film
 
         events = (
             self.db.table("events").select("id, t_start_s, t_end_s, clip_status").eq("game_id", game["id"])
@@ -159,7 +243,9 @@ class Engine:
                 log.warning("Clip %s failed: %s", ev["id"], e)
                 self.db.table("events").update({"clip_status": "error"}).eq("id", ev["id"]).execute()
                 failed += 1
-            self.db.table("engine_jobs").update({"progress": (i + 1) / len(events)}).eq("id", job["id"]).execute()
+            done_share = (i + 1) / len(events)
+            self.db.table("engine_jobs").update(
+                {"progress": round(progress_from + (1 - progress_from) * done_share, 3)}).eq("id", job["id"]).execute()
 
         msg = f"Cut {done} clips" + (f", {failed} failed" if failed else "") + "."
         notes = []
@@ -192,3 +278,14 @@ class Engine:
             except Exception:  # noqa: BLE001 - network blips shouldn't kill the service
                 log.exception("Loop error; retrying")
             time.sleep(self.cfg.poll_seconds)
+
+
+def our_side(game: dict, home_final: int, away_final: int) -> str:
+    """Which scoreboard side is us: from the final score when we know it, else home/away."""
+    ours, theirs = game.get("our_score"), game.get("opp_score")
+    if ours is not None and theirs is not None and ours != theirs:
+        if (home_final, away_final) == (ours, theirs):
+            return "home"
+        if (home_final, away_final) == (theirs, ours):
+            return "away"
+    return "away" if game.get("location") == "away" else "home"

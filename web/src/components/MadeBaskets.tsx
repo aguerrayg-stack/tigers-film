@@ -1,0 +1,253 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { fmtTime } from "@/lib/season";
+import { remaining, scorersFrom, suggest, type Scorer } from "@/lib/scorers";
+import type { ClipEvent, EngineJob, Game, StatLine } from "@/lib/types";
+import ClipPlayer from "./ClipPlayer";
+
+type Filter = "todo" | "us" | "opp" | "all";
+
+/**
+ * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
+ * scored (the Tally suggests who), and the confirmed clips become player playlists.
+ */
+export default function MadeBaskets({ game, events, stats, job, ourName, isCoach }: {
+  game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; ourName: string; isCoach: boolean;
+}) {
+  const router = useRouter();
+  const [filter, setFilter] = useState<Filter>("todo");
+  const [sel, setSel] = useState<string | null>(null);
+  const [pick, setPick] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const running = job?.status === "queued" || job?.status === "running";
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => router.refresh(), 10_000);
+    return () => clearInterval(t);
+  }, [running, router]);
+
+  const scorers = useMemo(() => scorersFrom(stats, game.opponent), [stats, game.opponent]);
+  const left = useMemo(() => remaining(scorers, events), [scorers, events]);
+  const shown = events.filter((e) =>
+    filter === "all" ? true : filter === "todo" ? !e.confirmed_at : e.side === filter);
+  const current = events.find((e) => e.id === sel) ?? shown[0] ?? null;
+  const confirmed = events.filter((e) => e.confirmed_at).length;
+
+  function nextAfter(id: string) {
+    // Stay in the list the coach is working through.
+    const todo = shown.filter((e) => !e.confirmed_at && e.id !== id);
+    const i = shown.findIndex((e) => e.id === id);
+    return todo.find((e) => shown.indexOf(e) > i) ?? todo[0] ?? null;
+  }
+
+  async function findMakes() {
+    setBusy(true); setMsg(null);
+    const supabase = createClient();
+    await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
+    const { error } = await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "find_makes" });
+    setBusy(false);
+    if (error) setMsg(error.message);
+    router.refresh();
+  }
+
+  async function confirm(e: ClipEvent, s: Scorer | undefined, ftPair = false) {
+    if (!s) return setMsg("Pick who scored first.");
+    setBusy(true); setMsg(null);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    const extra = { ...(e.extra ?? {}), scorer_key: s.key, scorer_label: s.label, ft_pair: ftPair || undefined };
+    const { error } = await supabase.from("events").update({
+      jersey_read: s.jersey, title: `${s.label} ${ftPair ? "2 FT" : `+${e.points}`}`,
+      type: ftPair || e.points === 1 ? "ft_made" : "made_fg",
+      confirmed_at: new Date().toISOString(), confirmed_by: user?.id ?? null, extra,
+    }).eq("id", e.id);
+    setBusy(false);
+    if (error) return setMsg(error.message);
+    setSel(nextAfter(e.id)?.id ?? null);
+    router.refresh();
+  }
+
+  async function undo(e: ClipEvent) {
+    await createClient().from("events").update({ confirmed_at: null, confirmed_by: null }).eq("id", e.id);
+    router.refresh();
+  }
+
+  async function notABasket(e: ClipEvent) {
+    setSel(nextAfter(e.id)?.id ?? null);
+    await createClient().from("events").delete().eq("id", e.id);
+    router.refresh();
+  }
+
+  /** One playlist per scorer: "#2 Pep: made baskets vs McAllen 12/10". Rebuilt each time. */
+  async function makePlaylists() {
+    setBusy(true); setMsg(null);
+    const supabase = createClient();
+    const groups = new Map<string, { label: string; items: ClipEvent[] }>();
+    for (const e of events) {
+      if (!e.confirmed_at || !e.extra?.scorer_key) continue;
+      const g = groups.get(e.extra.scorer_key) ?? { label: e.extra.scorer_label ?? "Unknown", items: [] };
+      g.items.push(e);
+      groups.set(e.extra.scorer_key, g);
+    }
+    const date = new Date(game.game_date + "T12:00:00").toLocaleDateString("en-US", { month: "numeric", day: "numeric" });
+    let made = 0;
+    for (const { label, items } of groups.values()) {
+      const name = `${label}: made baskets vs ${game.opponent} ${date}`;
+      const { data: existing } = await supabase.from("playlists").select("id").eq("team_id", game.team_id).eq("name", name).maybeSingle();
+      let id = existing?.id as string | undefined;
+      if (id) await supabase.from("playlist_items").delete().eq("playlist_id", id);
+      else {
+        const { data, error } = await supabase.from("playlists").insert({
+          team_id: game.team_id, name, description: `Found on the scoreboard and confirmed by the coach.`,
+        }).select("id").single();
+        if (error) { setBusy(false); return setMsg(error.message); }
+        id = data.id;
+      }
+      const rows = items.sort((a, b) => a.t_start_s - b.t_start_s).map((e, i) => ({ playlist_id: id, event_id: e.id, position: i }));
+      const { error } = await supabase.from("playlist_items").insert(rows);
+      if (error) { setBusy(false); return setMsg(error.message); }
+      made++;
+    }
+    setBusy(false);
+    setMsg(made ? `Made ${made} playlists. Open Playlists to watch them.` : "Confirm some baskets first.");
+  }
+
+  const sideName = (e: ClipEvent) => (e.side === "us" ? ourName : game.opponent);
+  const scoreAfter = (e: ClipEvent) =>
+    e.extra?.score_us != null ? `${e.extra.score_us}-${e.extra.score_opp}` : "";
+
+  return (
+    <section className="card space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-lg font-semibold">Made baskets <span className="muted">({confirmed}/{events.length} confirmed)</span></h2>
+        {isCoach && (
+          <div className="ml-auto flex gap-2">
+            <button className="btn-ghost" disabled={busy || running || game.film_source !== "mac"} onClick={findMakes}>
+              {events.length ? "Find again" : "Find made baskets"}
+            </button>
+            <button className="btn" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>
+          </div>
+        )}
+      </div>
+      {running && (
+        <p className="text-sm text-sky-300">
+          Your Mac is reading the scoreboard and cutting clips… {Math.round((job?.progress ?? 0) * 100)}%
+        </p>
+      )}
+      {!events.length && !running && (
+        <p className="muted">
+          {game.film_source === "mac"
+            ? "No made baskets yet. Press Find made baskets and your Mac reads the scoreboard in the film."
+            : "Link the game film from your Mac first."}
+        </p>
+      )}
+
+      {events.length > 0 && (
+        <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
+          <div className="space-y-3">
+            <ClipPlayer event={current} film={game} autoPlay />
+            {current && <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick}
+              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} />}
+          </div>
+          <div className="space-y-2">
+            <div className="flex gap-1 text-xs">
+              {(["todo", "us", "opp", "all"] as Filter[]).map((f) => (
+                <button key={f} onClick={() => setFilter(f)}
+                  className={`rounded px-2 py-1 ${filter === f ? "bg-accent text-black" : "bg-white/5 hover:bg-white/10"}`}>
+                  {f === "todo" ? "To check" : f === "us" ? ourName : f === "opp" ? game.opponent : "All"}
+                </button>
+              ))}
+            </div>
+            <ul className="max-h-[460px] space-y-1 overflow-auto">
+              {shown.map((e) => (
+                <li key={e.id}>
+                  <button onClick={() => setSel(e.id)}
+                    className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm ${e.id === current?.id ? "bg-accent/20" : "hover:bg-white/5"}`}>
+                    <span className="w-6 text-xs text-white/50">Q{e.period ?? "?"}</span>
+                    <span className="w-12 font-mono text-xs text-white/60">{fmtTime(e.t_event_s ?? e.t_start_s)}</span>
+                    <span className={`w-7 font-semibold ${e.side === "us" ? "text-accent" : "text-white/70"}`}>+{e.points}</span>
+                    <span className="truncate">{e.confirmed_at ? e.extra?.scorer_label : sideName(e)}</span>
+                    <span className="ml-auto font-mono text-xs text-white/50">{scoreAfter(e)}</span>
+                    {e.confirmed_at ? <span className="text-emerald-400">✓</span>
+                      : (e.confidence ?? 1) < 0.7 ? <span title="Scoreboard was dark, check this one" className="text-amber-300">!</span> : null}
+                  </button>
+                </li>
+              ))}
+              {!shown.length && <li className="muted">Nothing here.</li>}
+            </ul>
+          </div>
+        </div>
+      )}
+      {msg && <p className="text-sm text-amber-200">{msg}</p>}
+    </section>
+  );
+}
+
+function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete }: {
+  e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
+  setPick: (p: Record<string, string>) => void; sideName: string; isCoach: boolean; busy: boolean;
+  onConfirm: (e: ClipEvent, s: Scorer | undefined, ftPair?: boolean) => void;
+  onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void;
+}) {
+  const { likely, rest, best } = suggest(e, scorers, left);
+  const chosenKey = pick[e.id] ?? best?.key ?? "";
+  const chosen = scorers.find((s) => s.key === chosenKey);
+  const hidden = e.extra?.board_hidden_s ?? 0;
+  const kindLeft = (s: Scorer) => {
+    const r = left.get(s.key);
+    if (!r) return "";
+    return e.points === 3 ? `${r.fg3} threes left` : e.points === 1 ? `${r.ft} FT left` : `${r.fg2} twos left`;
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg border border-line p-3">
+      <p className="text-sm">
+        <span className="font-semibold">{sideName} +{e.points}</span>
+        {e.extra?.score_us != null && <span className="muted"> · score after {e.extra.score_us}-{e.extra.score_opp}</span>}
+        <span className="muted"> · Q{e.period ?? "?"} · film {fmtTime(e.t_event_s)}</span>
+      </p>
+      {hidden > 4 && (
+        <p className="text-xs text-amber-300">The scoreboard was dark for {Math.round(hidden)} s before this, so the clip is longer than usual.</p>
+      )}
+      {(e.points ?? 0) > 3 && (
+        <p className="text-xs text-amber-300">The score jumped by {e.points}, so this is probably two baskets in one clip.</p>
+      )}
+      {e.confirmed_at ? (
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-emerald-400">✓ {e.extra?.scorer_label}</span>
+          {isCoach && <button className="btn-ghost" onClick={() => onUndo(e)}>Change</button>}
+        </div>
+      ) : isCoach ? (
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            <select className="input" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
+              <option value="">Who scored?</option>
+              {likely.length > 0 && (
+                <optgroup label="Likely (from the Tally)">
+                  {likely.map((s) => <option key={s.key} value={s.key}>{s.label} · {kindLeft(s)}</option>)}
+                </optgroup>
+              )}
+              {rest.length > 0 && (
+                <optgroup label={likely.length ? "Everyone else" : sideName}>
+                  {rest.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+                </optgroup>
+              )}
+            </select>
+            <button className="btn" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen)}>Confirm</button>
+          </div>
+          <div className="flex flex-wrap gap-2 text-xs">
+            {e.points === 2 && (
+              <button className="btn-ghost" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen, true)}>It was 2 free throws</button>
+            )}
+            <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

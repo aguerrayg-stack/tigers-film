@@ -1,12 +1,13 @@
 import { notFound } from "next/navigation";
 import { getSession } from "@/lib/supabase/server";
-import type { ClipEvent, EngineFile, Game, StatLine } from "@/lib/types";
+import type { ClipEvent, EngineFile, EngineJob, Game, StatLine } from "@/lib/types";
 import { deleteGame } from "../../actions";
 import FilmPanel from "@/components/FilmPanel";
 import TallyImport from "@/components/TallyImport";
 import BoxScore from "@/components/BoxScore";
 import ClipBoard from "@/components/ClipBoard";
 import Lineups from "@/components/Lineups";
+import MadeBaskets from "@/components/MadeBaskets";
 import type { TallyReport } from "@/lib/tally";
 
 export default async function GamePage({ params }: PageProps<"/games/[id]">) {
@@ -14,7 +15,7 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
 
-  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }] =
+  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }, { data: jobs }] =
     await Promise.all([
       supabase.from("games").select("*").eq("id", id).maybeSingle(),
       supabase.from("player_game_stats").select("*").eq("game_id", id),
@@ -23,6 +24,8 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
       supabase.from("engine_heartbeats").select("host, seen_at, version").eq("team_id", team.id),
       supabase.from("playlists").select("id, name").eq("team_id", team.id).order("created_at", { ascending: false }),
       supabase.from("tally_imports").select("id, file_name, kind, row_count, imported_at").eq("game_id", id).order("imported_at", { ascending: false }),
+      supabase.from("engine_jobs").select("id, kind, status, progress, message, created_at").eq("game_id", id).eq("kind", "find_makes")
+        .order("created_at", { ascending: false }).limit(1),
     ]);
   if (!game) notFound();
   const g = game as Game;
@@ -32,6 +35,9 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
     : { data: null };
   const report = (boxImport?.raw && "sections" in boxImport.raw ? boxImport.raw : null) as TallyReport | null;
   const isCoach = role === "coach";
+  const all = (events ?? []) as ClipEvent[];
+  const auto = all.filter((e) => e.source === "auto");
+  const coachClips = all.filter((e) => e.source !== "auto");
 
   return (
     <div className="space-y-6">
@@ -52,7 +58,10 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
         <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />
       </div>
 
-      <ClipBoard game={g} events={(events ?? []) as ClipEvent[]} playlists={playlists ?? []} isCoach={isCoach} />
+      <MadeBaskets game={g} events={auto} stats={(stats ?? []) as StatLine[]} job={(jobs?.[0] ?? null) as EngineJob | null}
+        ourName={team.short_name || team.name} isCoach={isCoach} />
+
+      <ClipBoard game={g} events={coachClips} playlists={playlists ?? []} isCoach={isCoach} />
 
       <BoxScore game={g} stats={(stats ?? []) as StatLine[]} />
 
