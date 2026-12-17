@@ -1,6 +1,6 @@
 [project]
 name = "tigers-engine"
-version = "0.2.2"
+version = "0.2.3"
 description = "Tigers Film engine: watches the film inbox on the Mac, cuts clips and uploads them to Supabase."
 requires-python = ">=3.10"
 dependencies = ["supabase>=2.10", "python-dotenv>=1.0", "numpy>=1.26"]

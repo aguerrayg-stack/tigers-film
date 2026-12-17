@@ -105,6 +105,31 @@ def cmd_uninstall_service(_: argparse.Namespace) -> None:
     print("Engine service removed.")
 
 
+def cmd_export_labels(_: argparse.Namespace) -> None:
+    """Save each game's made baskets (with the coach's confirmed scorers) and box score as JSON
+    under the film folder, so they can be used to train and check the scorer reader."""
+    import json
+
+    eng = _engine()
+    out_dir = eng.cfg.inbox.parent / ".labels"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    games = eng.db.table("games").select("*").eq("team_id", eng.cfg.team_id).execute().data
+    for g in games:
+        events = eng.db.table("events").select("*").eq("game_id", g["id"]).order("t_start_s").execute().data
+        if not events:
+            continue
+        stats = eng.db.table("player_game_stats").select("*").eq("game_id", g["id"]).execute().data
+        film = None
+        if g.get("film_file_id"):
+            rows = eng.db.table("engine_files").select("*").eq("id", g["film_file_id"]).execute().data
+            film = rows[0] if rows else None
+        path = out_dir / f"{g['game_date']} {g['opponent']}.json".replace("/", "-")
+        path.write_text(json.dumps({"game": g, "film": film, "events": events, "stats": stats}, indent=1, default=str))
+        done = sum(1 for e in events if e.get("confirmed_at"))
+        print(f"{path.name}: {len(events)} clips, {done} confirmed")
+    print(f"Saved to {out_dir}")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -115,6 +140,7 @@ def main() -> None:
         ("run", cmd_run, "watch the inbox and run jobs until stopped"),
         ("once", cmd_once, "scan the inbox and run queued jobs once"),
         ("join", cmd_join, "join film parts (1st half, 2nd half) into one file in the inbox"),
+        ("export-labels", cmd_export_labels, "save confirmed made baskets as training labels"),
         ("install-service", cmd_install_service, "start the engine automatically at login (macOS)"),
         ("uninstall-service", cmd_uninstall_service, "stop starting at login"),
     ]:
