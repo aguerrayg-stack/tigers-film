@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import socket
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,7 @@ def load() -> Config:
         raise SystemExit(f"Missing {', '.join(missing)}. Run `tigers-engine setup` first.")
     root = Path(os.environ.get("TIGERS_ROOT", DEFAULT_ROOT)).expanduser()
     return Config(
-        supabase_url=os.environ["SUPABASE_URL"].rstrip("/"),
+        supabase_url=re.sub(r"/(rest|auth|storage)/v1/?$", "", os.environ["SUPABASE_URL"].strip()).rstrip("/"),
         secret_key=os.environ["SUPABASE_SECRET_KEY"],
         team_id=os.environ["TEAM_ID"],
         inbox=Path(os.environ.get("TIGERS_INBOX", root / "Inbox")).expanduser(),
