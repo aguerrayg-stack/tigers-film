@@ -9,7 +9,7 @@ import { FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCsv, sideTotals, toStat
 import { dateFromFileName, gameFromMeta, saveBoxScore, saveHudlZones } from "@/lib/importTally";
 import { docFromHudlZones, isHudlZonesJson, readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
 import { isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
-import { saveHudlShots, saveTallyShots } from "@/lib/importShots";
+import { saveHudlShots, saveTallyPlays, saveTallyShots } from "@/lib/importShots";
 
 const OUR_NAMES = ["mercedes", "tigers"];
 
@@ -277,7 +277,8 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
         }
         if (it.kind === "locs") {
           const n = await saveTallyShots(supabase, game!.id, it.locs!.shots);
-          update(it.key, { status: "done", gameId: game!.id, note: `${n} shot spots saved` });
+          const plays = await saveTallyPlays(supabase, game!.id, it.locs!.plays);
+          update(it.key, { status: "done", gameId: game!.id, note: `${n} shot spots and ${plays} plays saved` });
           continue;
         }
         if (!game) {

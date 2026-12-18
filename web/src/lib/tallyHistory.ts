@@ -21,18 +21,26 @@ export type TallyShot = {
   made: boolean; points: 2 | 3; x: number; y: number; zone: FineZone; period: number | null; clock_s: number | null;
 };
 
+/** Any play the Tally logged, in tap order. */
+export type TallyPlay = {
+  source_id: string; seq: number; tapped_at: string | null; side: "us" | "opp"; jersey: string | null; player_name: string | null;
+  type: string; period: number | null; clock_s: number | null; x: number | null; y: number | null;
+};
+
 export type TallyHistoryGame = {
   id: string; date: string; opponent: string; ourTeam: string; venue: string | null;
   /** Neither team is ours (a scouting game the manager tracked). */
   scouting: boolean;
   shots: TallyShot[];
+  /** Every play, in the order it was tapped. */
+  plays: TallyPlay[];
   /** Field goal attempts the manager logged without tapping a spot. */
   unlocated: { us: number; opp: number };
   totals: Record<"us" | "opp", { fgm: number; fga: number; fg3m: number; fg3a: number }>;
 };
 
 type RawEvent = {
-  id: string; type: string; team: number; player: string | null; playerLabel?: string;
+  id: string; type: string; team: number; player: string | null; playerLabel?: string; time?: string;
   half?: number; remainingMs?: number; location?: { x: number; y: number } | null;
 };
 type RawGame = {
@@ -79,9 +87,20 @@ export function parseTallyHistory(json: unknown, ourNames: string[] = ["tigers",
     const roster = g.teams.map((t) => new Map((t.players ?? []).map((p) => [p.id, p])));
     const game: TallyHistoryGame = {
       id: g.id, date: g.match?.date ?? "", opponent: names[opp], ourTeam: names[us], venue: g.match?.venue ?? null,
-      scouting, shots: [], unlocated: { us: 0, opp: 0 },
+      scouting, shots: [], plays: [], unlocated: { us: 0, opp: 0 },
       totals: { us: { fgm: 0, fga: 0, fg3m: 0, fg3a: 0 }, opp: { fgm: 0, fga: 0, fg3m: 0, fg3a: 0 } },
     };
+    g.events.forEach((e, seq) => {
+      if (e.team !== 0 && e.team !== 1) return;
+      const p = e.player ? roster[e.team].get(e.player) : undefined;
+      const loc = e.location && Number.isFinite(e.location.x) && Number.isFinite(e.location.y) ? e.location : null;
+      game.plays.push({
+        source_id: e.id, seq, tapped_at: e.time ?? null, side: e.team === us ? "us" : "opp",
+        jersey: p?.number ?? e.player ?? null, player_name: p?.name ?? null, type: e.type, period: e.half ?? null,
+        clock_s: e.remainingMs != null ? Math.round(e.remainingMs / 1000) : null,
+        x: loc ? round1((loc.x - APP_RIM.x) / APP_PER_FT) : null, y: loc ? round1((loc.y - APP_RIM.y) / APP_PER_FT) : null,
+      });
+    });
     for (const e of g.events) {
       const t = SHOT_TYPES[e.type];
       if (!t || (e.team !== 0 && e.team !== 1)) continue;

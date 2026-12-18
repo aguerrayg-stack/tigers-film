@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
 import { PLAYS, playOf, remaining, scorersFrom, suggest, type Scorer } from "@/lib/scorers";
 import type { ClipEvent, EngineJob, Game, Play, StatLine } from "@/lib/types";
+import { matchTally, type TallyEventRow, type TallyMatch } from "@/lib/tallyMatch";
+import { zoneOf } from "@/lib/shots";
 import ClipPlayer from "./ClipPlayer";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
@@ -14,14 +16,20 @@ type Filter = "todo" | "us" | "opp" | "all" | "removed";
 type LastAction =
   | { kind: "confirm"; id: string; label: string }
   | { kind: "reject"; id: string }
-  | { kind: "split"; id: string; before: ClipEvent; newId: string };
+  | { kind: "split"; id: string; before: ClipEvent; newId: string }
+  | { kind: "tally"; id: string; ids: string[] };
+
+const PLAY_WORD: Record<Play, (pts: number | null) => string> = {
+  fg: (p) => `+${p}`, ft_2of2: () => "2 of 2 FT", ft_1of2: () => "1 of 2 FT", ft_1of1: () => "FT", and_one: () => "and-one",
+};
 
 /**
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: allEvents, stats, job, ourName, isCoach }: {
+export default function MadeBaskets({ game, events: allEvents, stats, job, ourName, isCoach, plays = [] }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; ourName: string; isCoach: boolean;
+  plays?: TallyEventRow[];
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("todo");
@@ -46,6 +54,65 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
     filter === "all" ? true : filter === "todo" ? !e.confirmed_at : e.side === filter);
   const current = allEvents.find((e) => e.id === sel && shown.includes(e)) ?? shown[0] ?? null;
   const confirmed = events.filter((e) => e.confirmed_at).length;
+  const matches = useMemo(() => new Map(matchTally(allEvents, plays).map((m) => [m.eventId, m])), [allEvents, plays]);
+
+  const scorerFor = (m: TallyMatch): Scorer => scorers.find((s) => s.side === "us" && s.jersey === m.jersey)
+    ?? { key: `us:${m.jersey ?? ""}:${(m.name ?? "").toLowerCase()}`, side: "us", label: m.jersey ? `#${m.jersey} ${m.name ?? ""}`.trim() : m.name ?? "Unknown",
+      jersey: m.jersey, name: m.name, fg2: 0, fg3: 0, ft: 0 };
+
+  /**
+   * Fill in every basket the Tiger Tally clearly accounts for: scorer, kind of make and shot spot.
+   * Clips cut while the scoreboard was dark are re-cut around the time the Tally says the basket went in.
+   */
+  async function fillFromTally(auto = false) {
+    const todo = events.filter((e) => !e.confirmed_at && matches.get(e.id)?.confident);
+    if (!todo.length) { if (!auto) setMsg("Nothing to fill: every basket the Tally accounts for is already done."); return; }
+    setBusy(true); setMsg(null);
+    const supabase = createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    const now = new Date().toISOString();
+    let recut = 0;
+    for (const e of todo) {
+      const m = matches.get(e.id)!;
+      const s = scorerFor(m);
+      const upd: Record<string, unknown> = {
+        jersey_read: s.jersey, title: `${s.label} ${PLAY_WORD[m.play](e.points)}`,
+        type: m.play.startsWith("ft") ? "ft_made" : "made_fg", confirmed_at: now, confirmed_by: user?.id ?? null,
+        extra: { ...(e.extra ?? {}), scorer_key: s.key, scorer_label: s.label, play: m.play, scorer_by: "tally",
+          ...(m.spot ? { shot_spot_by: "tally" } : {}) },
+      };
+      const ev = e as ClipEvent & { shot_x?: number | null };
+      if (m.spot && ev.shot_x == null) Object.assign(upd, { shot_x: m.spot.x, shot_y: m.spot.y, zone: zoneOf(m.spot.x, m.spot.y) });
+      const hidden = Number(e.extra?.board_hidden_s ?? 0);
+      if (hidden > 4 && m.basketAt != null && Math.abs(m.basketAt - 10 - e.t_start_s) > 3) {
+        Object.assign(upd, { t_start_s: Math.max(0, m.basketAt - 10), t_end_s: m.basketAt + 4, clip_status: "pending" });
+        recut++;
+      }
+      const { error } = await supabase.from("events").update(upd).eq("id", e.id);
+      if (error) { setBusy(false); setMsg(`Could not fill from the Tally: ${error.message}`); return; }
+    }
+    if (recut) {
+      await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
+      await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "cut_clips" });
+    }
+    const left = events.filter((e) => !e.confirmed_at && e.side === "us").length - todo.length;
+    setLast({ kind: "tally", id: todo[0].id, ids: todo.map((e) => e.id) });
+    setBusy(false);
+    setMsg(`Filled ${todo.length} scorer${todo.length === 1 ? "" : "s"} from your Tiger Tally` +
+      (recut ? `, and your Mac is re-cutting ${recut} clip${recut === 1 ? "" : "s"} where the scoreboard was dark` : "") +
+      (left > 0 ? `. ${left} still need a look.` : "."));
+    router.refresh();
+  }
+
+  // Coaches: fill from the Tally as soon as the page has both the made baskets and the Tally plays.
+  const filled = useRef(false);
+  useEffect(() => {
+    if (filled.current || !isCoach || !plays.length || running) return;
+    if (!events.some((e) => !e.confirmed_at && matches.get(e.id)?.confident)) return;
+    const t = setTimeout(() => { filled.current = true; void fillFromTally(true); }, 0);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per page load
+  }, [isCoach, plays.length, running]);
 
   function nextAfter(id: string) {
     // Stay in the list the coach is working through.
@@ -158,6 +225,9 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
     const e = allEvents.find((x) => x.id === last.id);
     if (last.kind === "confirm" && e) await undo(e);
     if (last.kind === "reject" && e) await putBack(e);
+    if (last.kind === "tally") {
+      await supabase.from("events").update({ confirmed_at: null, confirmed_by: null }).in("id", last.ids);
+    }
     if (last.kind === "split") {
       const b = last.before;
       await supabase.from("events").delete().eq("id", last.newId);
@@ -215,12 +285,16 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
           <div className="ml-auto flex gap-2">
             {last && (
               <button className="btn-ghost" disabled={busy} onClick={undoLast}>
-                ↶ Undo {last.kind === "confirm" ? `confirm (${last.label})` : last.kind === "split" ? "split" : "\"Not a basket\""}
+                ↶ Undo {last.kind === "confirm" ? `confirm (${last.label})` : last.kind === "split" ? "split"
+                  : last.kind === "tally" ? `Tally fill (${last.ids.length})` : "\"Not a basket\""}
               </button>
             )}
             <button className="btn-ghost" disabled={busy || running || game.film_source !== "mac"} onClick={findMakes}>
               {events.length ? "Find again" : "Find made baskets"}
             </button>
+            {plays.length > 0 && (
+              <button className="btn-ghost" disabled={busy || running} onClick={() => fillFromTally()}>Fill from Tally</button>
+            )}
             <button className="btn" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>
           </div>
         )}
@@ -243,7 +317,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
           <div className="space-y-3">
             <ClipPlayer event={current} film={game} autoPlay />
             {current && <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick}
-              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack} />}
+              sideName={sideName(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
+              tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)} />}
           </div>
           <div className="space-y-2">
             <div className="flex gap-1 text-xs">
@@ -279,18 +354,24 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
   );
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack }: {
+function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
   onSplit: (e: ClipEvent, first: number) => void; onPutBack: (e: ClipEvent) => void;
+  tally: TallyMatch | null; tallyScorer: (m: TallyMatch) => Scorer;
 }) {
-  const { likely, rest, best } = suggest(e, scorers, left);
-  const chosenKey = pick[e.id] ?? best?.key ?? "";
-  const chosen = scorers.find((s) => s.key === chosenKey);
+  const { likely: likelyAll, rest: restAll, best } = suggest(e, scorers, left);
+  const fromTally = tally?.jersey ? tallyScorer(tally) : null;
+  const likely = likelyAll.filter((s) => s.key !== fromTally?.key);
+  const rest = restAll.filter((s) => s.key !== fromTally?.key);
+  const options = fromTally && !scorers.some((s) => s.key === fromTally.key) ? [fromTally, ...scorers] : scorers;
+  const chosenKey = pick[e.id] ?? fromTally?.key ?? best?.key ?? "";
+  const chosen = options.find((s) => s.key === chosenKey);
   const plays = PLAYS[e.points ?? 0] ?? [];
-  const [play, setPlay] = useState<Play>(playOf(e));
+  const [play, setPlay] = useState<Play>(() =>
+    e.extra?.play ?? (tally && plays.some((p) => p.play === tally.play) ? tally.play : playOf(e)));
   const pts = e.points ?? 0;
   const splits = pts > 3 ? [2, 3, 1].filter((a) => pts - a >= 1 && pts - a <= 3) : [];
   const [first, setFirst] = useState(splits[0] ?? 2);
@@ -313,6 +394,11 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onC
       )}
       {(e.points ?? 0) > 3 && (
         <p className="text-xs text-amber-300">The score jumped by {e.points}, so this is probably two baskets in one clip.</p>
+      )}
+      {tally && !e.confirmed_at && !e.extra?.rejected && (
+        <p className={`text-xs ${tally.confident ? "text-emerald-300" : "text-amber-300"}`}>
+          Tiger Tally: {tally.jersey ? `#${tally.jersey}${tally.name ? ` ${tally.name}` : ""}` : "no match"}. {tally.why}
+        </p>
       )}
       {e.extra?.rejected ? (
         <div className="flex items-center gap-3 text-sm">
@@ -339,6 +425,11 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, isCoach, busy, onC
           <div className="flex gap-2">
             <select className="input" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
               <option value="">Who scored?</option>
+              {fromTally && (
+                <optgroup label="Tiger Tally says">
+                  <option value={fromTally.key}>{fromTally.label}</option>
+                </optgroup>
+              )}
               {likely.length > 0 && (
                 <optgroup label="Likely (from the Tally)">
                   {likely.map((s) => <option key={s.key} value={s.key}>{s.label} · {kindLeft(s)}</option>)}
