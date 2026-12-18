@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
+import StatCheck from "@/components/StatCheck";
+import type { HudlMake } from "@/lib/statCheck";
 import { PLAYS, playOf, remaining, scorersFrom, suggest, type Scorer } from "@/lib/scorers";
 import type { ClipEvent, EngineJob, Game, Play, StatLine } from "@/lib/types";
 import { matchTally, type TallyEventRow, type TallyMatch } from "@/lib/tallyMatch";
@@ -27,9 +29,9 @@ const PLAY_WORD: Record<Play, (pts: number | null) => string> = {
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: allEvents, stats, job, ourName, isCoach, plays = [] }: {
+export default function MadeBaskets({ game, events: allEvents, stats, job, ourName, isCoach, plays = [], hudl = [] }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; ourName: string; isCoach: boolean;
-  plays?: TallyEventRow[];
+  plays?: TallyEventRow[]; hudl?: HudlMake[];
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("todo");
@@ -348,6 +350,9 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
             </ul>
           </div>
         </div>
+      )}
+      {events.length > 0 && !running && (
+        <StatCheck events={allEvents} stats={stats} hudl={hudl} />
       )}
       {msg && <p className="text-sm text-amber-200">{msg}</p>}
     </section>

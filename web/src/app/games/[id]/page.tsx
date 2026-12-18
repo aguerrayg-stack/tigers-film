@@ -25,7 +25,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
 
-  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }, { data: jobs }, { data: tallyPlays }] =
+  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }, { data: jobs }, { data: tallyPlays }, { data: hudlMakes }] =
     await Promise.all([
       supabase.from("games").select("*").eq("id", id).maybeSingle(),
       supabase.from("player_game_stats").select("*").eq("game_id", id),
@@ -38,6 +38,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
         .order("created_at", { ascending: false }).limit(1),
       // Missing until migration 20261218050000 is run; the page works without it.
       supabase.from("tally_events").select("source_id, seq, tapped_at, side, jersey, player_name, type, period, x, y").eq("game_id", id).order("seq"),
+      supabase.from("shots").select("jersey, points").eq("game_id", id).eq("source", "hudl").eq("side", "us").eq("made", true),
     ]);
   if (!game) notFound();
   const g = game as Game;
@@ -107,7 +108,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
           )}
           {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
           <MadeBaskets game={g} events={auto} stats={lines} job={(jobs?.[0] ?? null) as EngineJob | null}
-            ourName={ourName} isCoach={isCoach} plays={(tallyPlays ?? []) as TallyEventRow[]} />
+            ourName={ourName} isCoach={isCoach} plays={(tallyPlays ?? []) as TallyEventRow[]} hudl={hudlMakes ?? []} />
         </>
       )}
 
