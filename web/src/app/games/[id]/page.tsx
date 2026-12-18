@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSession } from "@/lib/supabase/server";
 import type { ClipEvent, EngineFile, EngineJob, Game, StatLine } from "@/lib/types";
@@ -45,8 +46,9 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
         <h1 className="text-2xl font-bold">{g.location === "away" ? "@ " : "vs "}{g.opponent}</h1>
         <span className="font-mono text-white/70">{g.game_date}</span>
         {g.our_score != null && <span className="font-mono text-lg">{g.our_score}-{g.opp_score}</span>}
+        <Link href={`/games/${g.id}/shots`} className="btn-ghost ml-auto">Shot chart</Link>
         {isCoach && (
-          <form action={deleteGame} className="ml-auto">
+          <form action={deleteGame}>
             <input type="hidden" name="id" value={g.id} />
             <button className="muted hover:text-red-400">Delete game</button>
           </form>

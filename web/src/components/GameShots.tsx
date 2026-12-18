@@ -1,0 +1,156 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import { scorerKey } from "@/lib/scorers";
+import { fmtTime } from "@/lib/season";
+import { filmShots, teamZones, zoneOf, zonesOfLine, zonesOfShots, type FilmShot, type LocShot } from "@/lib/shots";
+import type { ClipEvent, Game, StatLine } from "@/lib/types";
+import ShotChart from "./ShotChart";
+import ClipPlayer from "./ClipPlayer";
+
+type Who = { key: string; side: "us" | "opp"; label: string; line?: StatLine; jersey?: string | null };
+
+/**
+ * One game's shot charts: each team and each player, from the Tally's zone numbers and
+ * the made baskets confirmed on film. The coach can watch a make and tap where it was shot.
+ */
+export default function GameShots({ game, stats, events, located = [], ourName, isCoach }: {
+  game: Game; stats: StatLine[]; events: ClipEvent[]; located?: LocShot[]; ourName: string; isCoach: boolean;
+}) {
+  const router = useRouter();
+  const [who, setWho] = useState("team:us");
+  const [sel, setSel] = useState<string | null>(null);
+  const [placing, setPlacing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const shots = useMemo(() => filmShots(events), [events]);
+  const people: Who[] = useMemo(() => {
+    const list: Who[] = [{ key: "team:us", side: "us", label: ourName }, { key: "team:opp", side: "opp", label: game.opponent }];
+    for (const l of stats) {
+      if (l.is_team_total || !l.jersey_number || !(l.fga ?? 0)) continue;
+      list.push({ key: scorerKey(l), side: l.side, label: `#${l.jersey_number} ${l.name ?? ""}`.trim(), line: l, jersey: l.jersey_number });
+    }
+    // Players who only show up in the located shots (no box score line for them).
+    for (const s of located) {
+      if (!s.jersey || list.some((p) => p.side === s.side && p.jersey === s.jersey)) continue;
+      list.push({ key: `${s.side}:${s.jersey}:${(s.player_name ?? "").toLowerCase()}`, side: s.side, label: `#${s.jersey} ${s.player_name ?? ""}`.trim(), jersey: s.jersey });
+    }
+    const num = (p: Who) => (p.key.startsWith("team:") ? -1 : Number(p.jersey) || 0);
+    return list.sort((a, b) => num(a) - num(b));
+  }, [stats, located, ourName, game.opponent]);
+  const current = people.find((p) => p.key === who) ?? people[0];
+
+  const isTeam = current.key.startsWith("team:");
+  const sideLines = stats.filter((l) => l.side === current.side);
+  const spots = located.filter((s) => s.side === current.side && (isTeam || s.jersey === current.jersey));
+  const { zones, unknown2a } = spots.length
+    ? { zones: zonesOfShots(spots), unknown2a: 0 }
+    : isTeam
+    ? teamZones(sideLines)
+    : (() => { const z = zonesOfLine(current.line!); return { zones: z, unknown2a: z.known ? 0 : Math.max(0, (current.line!.fga ?? 0) - (current.line!.fg3a ?? 0) - z.rim.a - z.mid.a) }; })();
+  const mine = shots.filter((s) => (isTeam ? s.side === current.side : s.scorer_key === current.key));
+  const tallyMakes = zones.rim.m + zones.mid.m + zones.three.m;
+  const selected = mine.find((s) => s.id === sel) ?? null;
+  const selectedEvent = events.find((e) => e.id === selected?.id) ?? null;
+
+  async function place(x: number, y: number) {
+    if (!selected) return;
+    setBusy(true); setMsg(null);
+    const ev = events.find((e) => e.id === selected.id);
+    const fine = zoneOf(x, y);
+    const threeOnCourt = fine.endsWith("3");
+    if (threeOnCourt !== (selected.points === 3)) {
+      setMsg(`That spot is ${threeOnCourt ? "behind" : "inside"} the 3-point line but this basket was a ${selected.points}. Saved anyway; check it.`);
+    }
+    const { error } = await createClient().from("events").update({
+      shot_x: x, shot_y: y, zone: fine, extra: { ...(ev?.extra ?? {}), shot_spot_by: "coach" },
+    }).eq("id", selected.id);
+    setBusy(false);
+    if (error) return setMsg(error.message);
+    setPlacing(false);
+    // Move on to the next make that has no spot yet.
+    const next = mine.find((s) => s.id !== selected.id && s.x == null);
+    setSel(next?.id ?? selected.id);
+    router.refresh();
+  }
+
+  async function clearSpot(s: FilmShot) {
+    setBusy(true);
+    const { error } = await createClient().from("events").update({ shot_x: null, shot_y: null, zone: null }).eq("id", s.id);
+    setBusy(false);
+    if (error) setMsg(error.message);
+    router.refresh();
+  }
+
+  const chip = (p: Who) => (
+    <button key={p.key} onClick={() => { setWho(p.key); setSel(null); setPlacing(false); }}
+      className={`rounded-full border px-3 py-1 text-xs ${p.key === current.key ? "border-accent bg-accent text-black" : "border-line hover:bg-white/5"}`}>
+      {p.label}
+    </button>
+  );
+
+  if (!stats.length && !located.length) {
+    return <section className="card"><p className="muted">Import this game&apos;s Tiger Tally file first. The shot chart is built from its rim, mid and 3-point numbers.</p></section>;
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <div className="flex flex-wrap gap-2">{people.filter((p) => p.side === "us").map(chip)}</div>
+        <div className="flex flex-wrap gap-2">{people.filter((p) => p.side === "opp").map(chip)}</div>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <section className="card">
+          <ShotChart title={`${current.label} · ${game.location === "away" ? "@" : "vs"} ${game.opponent}`} zones={zones}
+            unknown2a={unknown2a} shots={mine} attempts={spots} placing={placing} onPlace={place} selected={sel} onSelect={setSel} />
+        </section>
+
+        <section className="card space-y-3">
+          {spots.length > 0 && (
+            <p className="text-sm text-white/70">
+              Every dot and × is a shot the manager placed in the Tiger Tally app ({spots.length} shots, {spots.filter((s) => s.made).length} made).
+              Zones are counted from those spots{current.line ? "; the box score above it is unchanged" : ""}.
+            </p>
+          )}
+          <div>
+            <h2 className="font-semibold">Made baskets on film</h2>
+            <p className="muted">
+              {mine.length} of {tallyMakes} made field goals in the Tally are confirmed on film
+              {mine.length ? `, ${mine.filter((s) => s.x != null).length} placed on the court` : ""}.
+              {mine.length < tallyMakes && " Confirm more on the game page's made-baskets screen."}
+            </p>
+          </div>
+          {selectedEvent && <ClipPlayer event={selectedEvent} film={game} autoPlay />}
+          {isCoach && selected && (
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              {placing
+                ? <><span className="text-accent">Tap the court where {selected.label} shot it.</span>
+                    <button className="btn-ghost" onClick={() => setPlacing(false)}>Cancel</button></>
+                : <><button className="btn" disabled={busy} onClick={() => setPlacing(true)}>{selected.x == null ? "Place on court" : "Move spot"}</button>
+                    {selected.x != null && <button className="btn-ghost" disabled={busy} onClick={() => clearSpot(selected)}>Clear spot</button>}</>}
+            </div>
+          )}
+          {msg && <p className="text-sm text-amber-200">{msg}</p>}
+          <ul className="max-h-96 divide-y divide-line overflow-auto text-sm">
+            {mine.map((s) => (
+              <li key={s.id}>
+                <button onClick={() => { setSel(s.id); setPlacing(false); }}
+                  className={`flex w-full items-center gap-3 px-1 py-1.5 text-left hover:bg-white/5 ${s.id === sel ? "bg-white/10" : ""}`}>
+                  <span className="w-28 whitespace-nowrap font-mono text-white/60" title="Time in the film">{s.period ? `Q${s.period} · ` : ""}{fmtTime(s.t)}</span>
+                  <span className="flex-1">{s.label}</span>
+                  <span className="font-mono">+{s.points}</span>
+                  <span className={`w-20 text-right text-xs ${s.x != null ? "text-accent" : "text-white/50"}`}>{s.x != null ? s.fine : "no spot"}</span>
+                </button>
+              </li>
+            ))}
+            {!mine.length && <li className="py-2 muted">No confirmed made baskets for {current.label} yet.</li>}
+          </ul>
+        </section>
+      </div>
+    </div>
+  );
+}

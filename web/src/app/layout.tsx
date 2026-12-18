@@ -21,8 +21,10 @@ async function Nav() {
       {team && (
         <>
           <Link href="/" className="hover:text-accent">Games</Link>
+          <Link href="/shots" className="hover:text-accent">Shot charts</Link>
           <Link href="/playlists" className="hover:text-accent">Playlists</Link>
           <Link href="/roster" className="hover:text-accent">Roster</Link>
+          <Link href="/import" className="hover:text-accent">Import</Link>
         </>
       )}
       <span className="ml-auto muted">{team?.name}</span>
