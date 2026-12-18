@@ -121,9 +121,13 @@ export async function saveHudlZones(supabase: SupabaseClient, gameId: string, si
     updates.set(made.id, cells);
   }
 
+  let kept = 0;
   for (const [id, cells] of updates) {
     const z = hudlZoneTotals(cells);
     const line = lines.find((l) => l.id === id)!;
+    // The Tiger Tally is the box score of record: its own rim/mid numbers stay.
+    const ex = line.extra ?? {};
+    if (ex["RIM A"] != null && ex.zones_from !== "hudl") { kept++; continue; }
     const extra = {
       ...(line.extra ?? {}),
       "RIM M": String(z.rim.m), "RIM A": String(z.rim.a), "MID M": String(z.mid.m), "MID A": String(z.mid.a),
@@ -132,5 +136,5 @@ export async function saveHudlZones(supabase: SupabaseClient, gameId: string, si
     const { error: e } = await supabase.from("player_game_stats").update({ extra }).eq("id", id);
     if (e) throw e;
   }
-  return { matched: updates.size, unmatched };
+  return { matched: updates.size - kept, kept, unmatched };
 }
