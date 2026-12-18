@@ -14,7 +14,7 @@ from supabase import Client, create_client
 
 from . import __version__
 from .config import Config
-from .scoreboard import Layout, clip_window, confidence, read_film
+from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
 from .video import VIDEO_EXT, cut_clip, probe, thumbnail
 
 log = logging.getLogger("tigers_engine")
@@ -150,8 +150,9 @@ class Engine:
             self.db.table("engine_jobs").update({"progress": round(x * 0.5, 3)}).eq("id", job["id"]).execute()
 
         log.info("Reading the scoreboard in %s", src.name)
-        tl = read_film(src, Layout.from_json(game.get("scoreboard")), f.get("width") or 1920, f.get("height") or 1080,
-                       f.get("duration_s"), progress)
+        layouts = {"custom": Layout.from_json(game["scoreboard"])} if game.get("scoreboard") else LAYOUTS
+        board, tl = read_film(src, layouts, f.get("width") or 1920, f.get("height") or 1080, f.get("duration_s"), progress)
+        log.info("Scoreboard layout %s, readable %.0f%%", board, tl.readable * 100)
         if tl.readable < 0.1 or not tl.changes:
             msg = "Couldn't read a scoreboard in this film, so no made baskets were found."
             self.db.table("games").update({"film_status": "ready", "film_message": msg}).eq("id", game["id"]).execute()

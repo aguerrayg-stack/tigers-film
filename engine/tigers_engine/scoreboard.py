@@ -57,6 +57,16 @@ class Layout:
         return [self.home_tens, self.home_ones, self.away_tens, self.away_ones, self.period]
 
 
+# Scoreboards seen so far. Both films put the gym's scoreboard in the same corner.
+LAYOUTS: dict[str, Layout] = {
+    # McAllen High: red/white digits, HOME left, AWAY right.
+    "mcallen": Layout(),
+    # Mercedes (home gym): yellow digits, TIGERS left, VISITOR right; a score of 0 is dark.
+    "mercedes": Layout(home_tens=(30, 52, 53, 91), home_ones=(57, 80, 53, 91),
+                       away_tens=(259, 281, 53, 91), away_ones=(285, 308, 53, 91), period=(156, 172, 60, 85)),
+}
+
+
 @dataclass
 class ScoreChange:
     side: str            # "home" or "away"
@@ -222,7 +232,10 @@ def build_timeline(levels: list[np.ndarray], fps: float) -> Timeline:
     for side, vals in (("home", home), ("away", away)):
         chain = _monotonic(_runs(vals))
         if chain and chain[0][0] != 0:
-            chain.insert(0, (0, 0, 0, 0))  # film started after the first basket
+            # The board shows 0 as dark here, or the film started late: assume the old
+            # score was up until just before the first reading.
+            first_idx = max(0, chain[0][1] - 2)
+            chain.insert(0, (0, first_idx, first_idx, 0))
         for a, b in zip(chain, chain[1:]):
             # First single reading of the new score after the old one was last seen
             first = next((i for i in range(a[2] + 1, b[1] + 1) if vals[i] == b[0]), b[1])
@@ -231,14 +244,20 @@ def build_timeline(levels: list[np.ndarray], fps: float) -> Timeline:
     return tl
 
 
-def read_film(src: Path, layout: Layout, width: int, height: int, duration: float | None = None,
-              progress: Callable[[float], None] | None = None) -> Timeline:
-    levels = []
-    for n, img in enumerate(frames(src, layout, width, height)):
-        levels.append(segment_levels(img, layout))
+def read_film(src: Path, layouts: dict[str, Layout], width: int, height: int, duration: float | None = None,
+              progress: Callable[[float], None] | None = None) -> tuple[str, Timeline]:
+    """Read the film once and decode it with every candidate layout; keep the one that reads best."""
+    names = list(layouts)
+    first = layouts[names[0]]
+    assert all(layouts[n].crop == first.crop and layouts[n].fps == first.fps for n in names), "layouts must share a crop"
+    levels: dict[str, list[np.ndarray]] = {n: [] for n in names}
+    for n, img in enumerate(frames(src, first, width, height)):
+        for name in names:
+            levels[name].append(segment_levels(img, layouts[name]))
         if progress and duration and n % 600 == 0:
-            progress(min(0.99, n / layout.fps / duration))
-    return build_timeline(levels, layout.fps)
+            progress(min(0.99, n / first.fps / duration))
+    best = max(((name, build_timeline(levels[name], first.fps)) for name in names), key=lambda x: x[1].readable)
+    return best
 
 
 # ---------- clip windows ----------
