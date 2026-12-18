@@ -130,6 +130,11 @@ export function teamZones(lines: StatLine[]) {
   const total = emptyZones();
   let known = use.length > 0;
   for (const l of use) { const z = zonesOfLine(l); addZones(total, z); known &&= z.known; }
+  if (!known) {
+    // Players have no zones, but a whole-team shot chart (Hudl) may sit on the team-total line.
+    const teamLine = lines.find((l) => l.is_team_total && zonesOfLine(l).known);
+    if (teamLine) { const z = zonesOfLine(teamLine); return { zones: { rim: z.rim, mid: z.mid, three: z.three }, known: true, unknown2a: 0 }; }
+  }
   // Two-point shots whose zone the file didn't say, so the chart can be honest about them.
   const fg2a = use.reduce((s, l) => s + Math.max(0, (l.fga ?? 0) - (l.fg3a ?? 0)), 0);
   const unknown2a = known ? 0 : Math.max(0, fg2a - total.rim.a - total.mid.a);

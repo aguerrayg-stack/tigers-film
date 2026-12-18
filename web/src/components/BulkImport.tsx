@@ -11,6 +11,9 @@ import { readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
 
 const OUR_NAMES = ["mercedes", "tigers"];
 
+/** A file we recognise but don't import yet; listed as skipped rather than as a problem. */
+class NotYet extends Error {}
+
 export type ExistingGame = { id: string; team_id: string; season: string; game_date: string; opponent: string; our_score: number | null; has_tally: boolean };
 
 /** Which team's stats a file holds. Hudl often exports one team per file. */
@@ -32,8 +35,19 @@ const KEY_FIELDS: StatField[] = ["name", "pts", "fgm", "fg3m", "ftm"];
 
 const sameTeam = (a: string, b: string) => {
   const n = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").replace(/[^a-z]/g, "");
-  return !!n(a) && !!n(b) && (n(a).includes(n(b)) || n(b).includes(n(a)));
+  const x = n(a), y = n(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  // "McAllen" matches "McAllen High", but a short code like "MCA" (Macedonia) must not match "McAllen".
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  return short.length >= 5 && long.startsWith(short);
 };
+
+/** Albert's file names: "La Feria 2026-11-21 - Hudl Mercedes athletes.csv" -> opponent and date. */
+function fromFileName(name: string) {
+  const m = /^(.+?)\s+(\d{4}-\d{2}-\d{2})\s+-\s+/.exec(name);
+  return m ? { opponent: m[1].trim(), date: m[2] } : null;
+}
 
 /** Pick the game a file belongs to: same date, and the same opponent when two games share a date. */
 function matchGame(games: ExistingGame[], date: string, opponent: string) {
@@ -54,8 +68,14 @@ function matchGame(games: ExistingGame[], date: string, opponent: string) {
  * Which team a one-team file is for. Albert names opponent files "... opp ...";
  * otherwise players we know (roster and earlier box scores) mean it's ours.
  */
-function guessTeams(fileName: string, names: string[], ourNames: string[]): { teams: "us" | "opp"; sure: boolean } {
+function guessTeams(fileName: string, names: string[], ourNames: string[], opponent = ""): { teams: "us" | "opp"; sure: boolean } {
   if (/\b(opp|opponents?)\b/i.test(fileName)) return { teams: "opp", sure: true };
+  // "La Feria 2026-11-21 - Hudl Mercedes athletes.csv": the part after the date names the team.
+  const tail = fileName.replace(/\.[a-z]+$/i, "").split(/\s+-\s+/).slice(1).join(" ").toLowerCase();
+  if (tail) {
+    if (OUR_NAMES.some((o) => tail.includes(o))) return { teams: "us", sure: true };
+    if (opponent && sameTeam(tail.replace(/\b(hudl|athletes|team|shot|shots|chart|by|athlete|lineups|overall|totals|averages|type)\b/g, ""), opponent)) return { teams: "opp", sure: true };
+  }
   const known = new Set(ourNames.map((n) => n.toLowerCase().trim()).filter(Boolean));
   const hits = names.filter((n) => {
     const l = n.toLowerCase().trim();
@@ -80,29 +100,39 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           const doc = await readHudlShotPdf(file);
           const charts = doc.charts.filter((c) => c.cells.length);
           if (!charts.length) throw new Error("no Hudl shot chart numbers found in this PDF");
-          const guess = guessTeams(file.name, charts.map((c) => c.name ?? ""), ourPlayerNames);
-          const date = doc.date ?? dateFromFileName(file.name) ?? "";
-          const hit = matchGame(games, date, doc.title?.opponent ?? "");
+          if (charts.every((c) => !c.jersey) && charts.some((c) => /^(layup|jump shot|dunk|floater|catch and shoot|drive|contested|post move|hook shot|no tagged types)/i.test(c.label))) {
+            throw new NotYet("shots-by-type chart: not imported yet");
+          }
+          const guess = guessTeams(file.name, charts.map((c) => c.name ?? ""), ourPlayerNames, fromFileName(file.name)?.opponent ?? doc.title?.opponent);
+          const named = fromFileName(file.name);
+          const opponent = named?.opponent ?? doc.title?.opponent ?? "";
+          const date = named?.date ?? doc.date ?? dateFromFileName(file.name) ?? "";
+          const hit = matchGame(games, date, opponent);
           next.push({ ...base, kind: "shots", shots: doc, teams: guess.teams, date: hit?.game_date ?? date,
-            opponent: hit?.opponent ?? doc.title?.opponent ?? "", location: doc.title?.location ?? "home", gameId: hit?.id ?? "new",
+            opponent: hit?.opponent ?? opponent, location: doc.title?.location ?? "home", gameId: hit?.id ?? "new",
             status: "ready", note: `Hudl shot chart · ${doc.layout === "team" ? "whole team" : `${charts.length} athletes`}${guess.sure ? "" : " · check the team"}` });
           continue;
         }
         const { headers, rows, report, hudl } = parseCsv(await file.text());
+        if (hudl?.kind === "lineups") throw new NotYet("Hudl lineups report: not imported yet");
         if (!headers.length) throw new Error("no header row");
         const map = guessColumnMap(headers);
         const sideCol = headers.find((h) => /^(team|side|squad)$/i.test(h)) ?? "";
         // A file with no team column and no team section rows is one team: ours unless the coach says otherwise.
-        const guess = hudl ? guessTeams(file.name, rows.map((r) => r.Athletes ?? ""), ourPlayerNames) : null;
+        const guess = hudl?.side ? { teams: hudl.side, sure: true }
+          : hudl ? guessTeams(file.name, rows.map((r) => r.Athletes ?? ""), ourPlayerNames, fromFileName(file.name)?.opponent ?? hudl.title.opponent) : null;
         const teams: Teams = report || sideCol ? "both" : guess?.teams ?? "us";
         const parsed = rowsOf({ rawRows: rows, map, sideCol, teams });
         if (!parsed.length) throw new Error("no player lines found");
         const missing = KEY_FIELDS.filter((f) => !map[f]);
         const fallbackOpp = sideCol ? rows.map((r) => r[sideCol]).find((v) => v && !OUR_NAMES.some((o) => v.toLowerCase().includes(o))) ?? "" : "";
         const meta = hudl
-          ? { opponent: hudl.title.opponent, location: hudl.title.location, date: null }
+          ? { opponent: hudl.title.opponent, location: hudl.title.location, date: hudl.date ?? null }
           : gameFromMeta(report?.meta ?? {}, fallbackOpp, OUR_NAMES);
-        const date = meta.date ?? dateFromFileName(file.name) ?? "";
+        const named = fromFileName(file.name);
+        // Hudl titles use short names ("MHS @ MCA"); a name in the file name wins.
+        if (named && hudl) meta.opponent = named.opponent;
+        const date = meta.date ?? named?.date ?? dateFromFileName(file.name) ?? "";
         const hit = matchGame(games, date, meta.opponent);
         const kindNote = report ? "Tiger Tally"
           : hudl ? `Hudl stats${guess && !guess.sure ? " · check the team" : ""}${hudl.title.statType === "Averages" && hudl.gp > 1 ? " · averages over several games: export one game, Totals" : ""}`
@@ -113,7 +143,8 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           opponent: hit?.opponent ?? meta.opponent, location: meta.location, gameId: hit?.id ?? "new",
           status: keep ? "skip" : "ready", note: keep ? `${kindNote} · game already has a box score, skipped (undo to replace it)` : kindNote });
       } catch (e) {
-        next.push({ ...base, status: "error", note: `Couldn't read: ${(e as Error).message}` });
+        next.push(e instanceof NotYet ? { ...base, status: "skip", note: e.message }
+          : { ...base, status: "error", note: `Couldn't read: ${(e as Error).message}` });
       }
     }
     setItems((cur) => {
@@ -123,6 +154,22 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
         if (it.date || it.status === "error") continue;
         const twin = all.find((o) => o.date && o.opponent && sameTeam(o.opponent, it.opponent));
         if (twin) { it.date = twin.date; it.gameId = twin.gameId; }
+      }
+      // A one-line team total (Hudl game log or overall report) would wipe out the per-player
+      // lines from an athletes file for the same game and team, so it is skipped.
+      const teamOnly = (i: Item) => i.kind === "box" && i.rows.length === 1 && i.rows[0].name === "Team";
+      for (const it of all) {
+        if (!teamOnly(it) || it.status !== "ready") continue;
+        const fuller = all.find((o) => o !== it && o.kind === "box" && !teamOnly(o) && o.status !== "error"
+          && o.date === it.date && sameTeam(o.opponent, it.opponent) && (o.teams === it.teams || o.teams === "both"));
+        if (fuller) { it.status = "skip"; it.note += ` · skipped: ${fuller.file.name} has the player lines`; }
+      }
+      // A whole-team shot chart adds nothing when the same team's by-athlete chart is here.
+      for (const it of all) {
+        if (it.kind !== "shots" || it.shots?.layout !== "team" || it.status !== "ready") continue;
+        const ath = all.find((o) => o.kind === "shots" && o.shots?.layout === "athlete" && o.status === "ready"
+          && o.date === it.date && sameTeam(o.opponent, it.opponent) && o.teams === it.teams);
+        if (ath) { it.status = "skip"; it.note += ` · skipped: ${ath.file.name} has the same shots by player`; }
       }
       return all.sort((a, b) => a.date.localeCompare(b.date) || a.opponent.localeCompare(b.opponent));
     });

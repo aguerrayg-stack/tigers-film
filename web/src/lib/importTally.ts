@@ -108,7 +108,17 @@ export async function saveHudlZones(supabase: SupabaseClient, gameId: string, si
   } else if (teamLine) {
     updates.set(teamLine.id, charts.flatMap((c) => c.cells));
   } else {
-    throw new Error("This is a whole-team shot chart; pick the per-athlete one (Group by Athlete) for this game.");
+    // Player lines but a whole-team chart: keep the zones on a team-total line, which box
+    // scores and point totals leave out, so the team's shot chart can still use them.
+    const cells = charts.flatMap((c) => c.cells);
+    const z = hudlZoneTotals(cells);
+    const { data: made, error: insErr } = await supabase.from("player_game_stats").insert({
+      game_id: gameId, side, is_team_total: true, name: "Team total",
+      fgm: z.rim.m + z.mid.m + z.three.m, fga: z.rim.a + z.mid.a + z.three.a, fg3m: z.three.m, fg3a: z.three.a, extra: {},
+    }).select("id").single();
+    if (insErr) throw insErr;
+    lines.push({ id: made.id, jersey_number: null, name: "Team total", is_team_total: true, fga: null, extra: {} });
+    updates.set(made.id, cells);
   }
 
   for (const [id, cells] of updates) {
