@@ -5,14 +5,22 @@ import type { ClipEvent, EngineFile, EngineJob, Game, StatLine } from "@/lib/typ
 import { deleteGame } from "../../actions";
 import FilmPanel from "@/components/FilmPanel";
 import TallyImport from "@/components/TallyImport";
-import BoxScore from "@/components/BoxScore";
+import BoxScore, { TeamCompare } from "@/components/BoxScore";
 import ClipBoard from "@/components/ClipBoard";
 import Lineups from "@/components/Lineups";
 import MadeBaskets from "@/components/MadeBaskets";
+import GameShotsSection from "@/components/GameShotsSection";
 import type { TallyReport } from "@/lib/tally";
 
-export default async function GamePage({ params }: PageProps<"/games/[id]">) {
+const TABS = [
+  ["overview", "Overview"], ["film", "Film & clips"], ["box", "Box score"], ["shots", "Shot chart"],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
+export default async function GamePage({ params, searchParams }: PageProps<"/games/[id]">) {
   const { id } = await params;
+  const sp = await searchParams;
+  const tab: Tab = TABS.some(([k]) => k === sp.tab) ? (sp.tab as Tab) : "overview";
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
 
@@ -31,14 +39,23 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
   if (!game) notFound();
   const g = game as Game;
   const lastBox = (imports ?? []).find((i) => i.kind === "box_csv");
-  const { data: boxImport } = lastBox
+  const { data: boxImport } = lastBox && tab === "box"
     ? await supabase.from("tally_imports").select("raw").eq("id", lastBox.id).single()
     : { data: null };
   const report = (boxImport?.raw && "sections" in boxImport.raw ? boxImport.raw : null) as TallyReport | null;
   const isCoach = role === "coach";
+  const lines = (stats ?? []) as StatLine[];
   const all = (events ?? []) as ClipEvent[];
   const auto = all.filter((e) => e.source === "auto");
   const coachClips = all.filter((e) => e.source !== "auto");
+  const ourName = team.short_name || team.name;
+  const hasFilm = !!g.film_source;
+  const hasTally = lines.length > 0;
+  const setupDone = hasFilm && hasTally;
+  const href = (t: Tab) => (t === "overview" ? `/games/${g.id}` : `/games/${g.id}?tab=${t}`);
+
+  const filmPanel = <FilmPanel game={g} files={(files ?? []) as EngineFile[]} beats={beats ?? []} isCoach={isCoach} />;
+  const tallyPanel = <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />;
 
   return (
     <div className="space-y-6">
@@ -54,36 +71,63 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
             {g.our_score > g.opp_score ? "W" : g.our_score < g.opp_score ? "L" : "T"} {g.our_score}-{g.opp_score}
           </span>
         )}
-        <div className="ml-auto flex items-center gap-3">
-          <Link href={`/games/${g.id}/shots`} className="btn">Shot chart</Link>
-          {isCoach && (
-            <form action={deleteGame}>
-              <input type="hidden" name="id" value={g.id} />
-              <button className="muted hover:text-red-400">Delete game</button>
-            </form>
-          )}
-        </div>
+        {isCoach && (
+          <form action={deleteGame} className="ml-auto">
+            <input type="hidden" name="id" value={g.id} />
+            <button className="muted hover:text-red-400">Delete game</button>
+          </form>
+        )}
       </div>
 
-      <nav className="z-20 md:sticky md:top-[3.4rem] -mx-1 flex gap-1 overflow-x-auto rounded-xl border border-line bg-background/80 p-1 text-sm backdrop-blur-md">
-        {[["#setup", "Film & Tally"], ["#made-baskets", "Made baskets"], ["#clips", "Coach clips"], ["#box-score", "Box score"], ...(report?.sections?.["LINEUP REVIEW"] ? [["#lineups", "Lineups"]] : [])].map(([href, label]) => (
-          <a key={href} href={href} className="nav-link">{label}</a>
+      <nav className="-mx-1 flex gap-1 overflow-x-auto border-b border-line px-1 text-sm" aria-label="Game sections">
+        {TABS.map(([k, label]) => (
+          <Link key={k} href={href(k)} scroll={false} aria-current={tab === k ? "page" : undefined}
+            className={`-mb-px border-b-2 px-3 py-2 whitespace-nowrap transition ${
+              tab === k ? "border-accent font-semibold text-accent" : "border-transparent text-white/60 hover:text-white"}`}>
+            {label}
+          </Link>
         ))}
+        {tab === "shots" && <Link href="/shots" className="ml-auto self-center px-2 whitespace-nowrap text-white/60 hover:text-white">Season shot charts →</Link>}
       </nav>
 
-      <div id="setup" className="grid gap-4 lg:grid-cols-2">
-        <FilmPanel game={g} files={(files ?? []) as EngineFile[]} beats={beats ?? []} isCoach={isCoach} />
-        <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />
-      </div>
+      {tab === "overview" && (
+        <>
+          {setupDone ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel/60 px-4 py-2.5 text-sm">
+              <span className="chip border-win/30 text-win">Film ✓</span>
+              <span className="chip border-win/30 text-win">Tally ✓</span>
+              <span className="muted">{coachClips.length} coach clips · {auto.length} made baskets found</span>
+              <Link href={href("film")} className="ml-auto text-accent hover:underline">Manage film &amp; Tally →</Link>
+            </div>
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{tallyPanel}</div>
+          )}
+          {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
+          <MadeBaskets game={g} events={auto} stats={lines} job={(jobs?.[0] ?? null) as EngineJob | null}
+            ourName={ourName} isCoach={isCoach} />
+        </>
+      )}
 
-      <div id="made-baskets"><MadeBaskets game={g} events={auto} stats={(stats ?? []) as StatLine[]} job={(jobs?.[0] ?? null) as EngineJob | null}
-        ourName={team.short_name || team.name} isCoach={isCoach} /></div>
+      {tab === "film" && (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{tallyPanel}</div>
+          <ClipBoard game={g} events={coachClips} playlists={playlists ?? []} isCoach={isCoach} />
+        </>
+      )}
 
-      <div id="clips"><ClipBoard game={g} events={coachClips} playlists={playlists ?? []} isCoach={isCoach} /></div>
+      {tab === "box" && (
+        <>
+          {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
+          <BoxScore game={g} stats={lines} />
+          <Lineups report={report} />
+        </>
+      )}
 
-      <div id="box-score"><BoxScore game={g} stats={(stats ?? []) as StatLine[]} /></div>
-
-      <div id="lineups"><Lineups report={report} /></div>
+      {tab === "shots" && (
+        <>
+          <GameShotsSection supabase={supabase} game={g} stats={lines} ourName={ourName} isCoach={isCoach} />
+        </>
+      )}
     </div>
   );
 }

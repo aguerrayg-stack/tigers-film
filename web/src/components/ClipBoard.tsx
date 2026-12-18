@@ -53,8 +53,8 @@ export default function ClipBoard({ game, events, playlists, isCoach }: {
   return (
     <section className="card">
       <h2 className="mb-3 text-lg font-semibold">Coach clips <span className="muted">({events.length})</span></h2>
-      <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
-        <div className="space-y-3">
+      <div className={events.length ? "grid gap-4 lg:grid-cols-[1fr_340px]" : "max-w-xl"}>
+        {events.length > 0 && <div className="space-y-3">
           <ClipPlayer event={current} film={game} />
           {isCoach && current && playlists.length > 0 && (
             <div className="flex gap-2">
@@ -65,7 +65,7 @@ export default function ClipBoard({ game, events, playlists, isCoach }: {
               <button className="btn-ghost" disabled={!plId} onClick={addToPlaylist}>Add</button>
             </div>
           )}
-        </div>
+        </div>}
         <div className="space-y-3">
           <ul className="max-h-[420px] space-y-1 overflow-auto">
             {events.map((e) => (
