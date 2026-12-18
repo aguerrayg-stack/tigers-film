@@ -23,14 +23,14 @@ function Table({ title, rows }: { title: string; rows: StatLine[] }) {
       <h3 className="mb-2 font-semibold">{title}</h3>
       <table className="w-full text-sm">
         <thead className="text-left text-xs text-white/60">
-          <tr><th className="py-1 pr-2">#</th><th className="pr-4">Player</th>{shown.map(([h]) => <th key={h} className="px-2 text-right">{h}</th>)}</tr>
+          <tr><th className="py-1 pr-2">#</th><th className="w-full pr-4">Player</th>{shown.map(([h]) => <th key={h} className="px-2 text-right whitespace-nowrap">{h}</th>)}</tr>
         </thead>
         <tbody>
           {players.map((r) => (
             <tr key={r.id} className="border-t border-line">
               <td className="py-1 pr-2 font-mono">{r.jersey_number}</td>
-              <td className="pr-4">{r.name}</td>
-              {shown.map(([h, f]) => <td key={h} className="px-2 text-right font-mono">{f(r) ?? ""}</td>)}
+              <td className="pr-4 whitespace-nowrap">{r.name}</td>
+              {shown.map(([h, f]) => <td key={h} className="px-2 text-right font-mono whitespace-nowrap tabular-nums">{f(r) ?? ""}</td>)}
             </tr>
           ))}
           {lines.length > 1 && <tr className="border-t border-line font-semibold">
@@ -40,7 +40,7 @@ function Table({ title, rows }: { title: string; rows: StatLine[] }) {
                 : h === "3P" ? `${ma(sum("fg3m"), sum("fg3a"))} ${pct(sum("fg3m"), sum("fg3a"))}`
                 : h === "FT" ? `${ma(sum("ftm"), sum("fta"))} ${pct(sum("ftm"), sum("fta"))}`
                 : k ? sum(k) : "";
-              return <td key={h} className="px-2 text-right font-mono">{v}</td>;
+              return <td key={h} className="px-2 text-right font-mono whitespace-nowrap tabular-nums">{v}</td>;
             })}
           </tr>}
         </tbody>
@@ -69,6 +69,75 @@ export default function BoxScore({ game, stats }: { game: Game; stats: StatLine[
       )}
       <Table title="Tigers" rows={us} />
       {opp.length > 0 && <Table title={game.opponent} rows={opp} />}
+    </section>
+  );
+}
+
+type Totals = { pts: number; fgm: number; fga: number; fg3m: number; fg3a: number; ftm: number; fta: number; reb: number; ast: number; tov: number; has: Record<string, boolean> };
+
+/** One side's totals: from its player lines, or its team line when that is all the Tally has. */
+function totals(rows: StatLine[]): Totals {
+  const players = rows.filter((r) => !r.is_team_total);
+  const use = players.length ? players : rows;
+  const sum = (k: keyof StatLine) => use.reduce((s, r) => s + Number(r[k] ?? 0), 0);
+  const has = (k: keyof StatLine) => use.some((r) => r[k] != null);
+  const reb = has("reb") ? sum("reb") : sum("oreb") + sum("dreb");
+  return {
+    pts: sum("pts"), fgm: sum("fgm"), fga: sum("fga"), fg3m: sum("fg3m"), fg3a: sum("fg3a"), ftm: sum("ftm"), fta: sum("fta"),
+    reb, ast: sum("ast"), tov: sum("tov"),
+    has: { fg: has("fga"), fg3: has("fg3a"), ft: has("fta"), reb: has("reb") || has("oreb") || has("dreb"), ast: has("ast"), tov: has("tov") },
+  };
+}
+
+/** Tigers vs opponent side by side, with the better side of each stat lit up. */
+export function TeamCompare({ stats, ourName, opponent }: { stats: StatLine[]; ourName: string; opponent: string }) {
+  const us = totals(stats.filter((s) => s.side === "us"));
+  const op = totals(stats.filter((s) => s.side === "opp"));
+  const hasOpp = stats.some((s) => s.side === "opp");
+  const p = (m: number, a: number) => (a ? Math.round((m / a) * 100) : null);
+  const rows: { label: string; key: string; u: number | null; o: number | null; show: string; showO: string; lowerBetter?: boolean }[] = [
+    { label: "FG%", key: "fg", u: p(us.fgm, us.fga), o: p(op.fgm, op.fga), show: `${us.fgm}-${us.fga}`, showO: `${op.fgm}-${op.fga}` },
+    { label: "3P%", key: "fg3", u: p(us.fg3m, us.fg3a), o: p(op.fg3m, op.fg3a), show: `${us.fg3m}-${us.fg3a}`, showO: `${op.fg3m}-${op.fg3a}` },
+    { label: "FT%", key: "ft", u: p(us.ftm, us.fta), o: p(op.ftm, op.fta), show: `${us.ftm}-${us.fta}`, showO: `${op.ftm}-${op.fta}` },
+    { label: "Rebounds", key: "reb", u: us.reb, o: op.reb, show: "", showO: "" },
+    { label: "Assists", key: "ast", u: us.ast, o: op.ast, show: "", showO: "" },
+    { label: "Turnovers", key: "tov", u: us.tov, o: op.tov, show: "", showO: "", lowerBetter: true },
+  ];
+  const shown = rows.filter((r) => us.has[r.key] || op.has[r.key]);
+  if (!shown.length) return null;
+  const fmt = (v: number | null, pct: boolean) => (v == null ? "–" : pct ? `${v}%` : String(v));
+  return (
+    <section className="card">
+      <h2 className="mb-3 text-lg font-semibold">Team comparison</h2>
+      <div className="mx-auto grid max-w-2xl grid-cols-[1fr_auto_1fr] items-center gap-x-5 gap-y-3 text-sm">
+        <span className="text-right font-semibold">{ourName}</span><span />
+        <span className="font-semibold">{hasOpp ? opponent : `${opponent} (no Tally)`}</span>
+        {shown.map((r) => {
+          const pct = r.label.endsWith("%");
+          const cmp = r.u != null && r.o != null && hasOpp && op.has[r.key] ? Math.sign((r.u - r.o) * (r.lowerBetter ? -1 : 1)) : 0;
+          const share = (v: number | null) => {
+            const tot = (r.u ?? 0) + (hasOpp && op.has[r.key] ? r.o ?? 0 : 0);
+            return tot && v != null ? `${Math.round((v / tot) * 100)}%` : "0%";
+          };
+          return (
+            <div key={r.label} className="contents">
+              <div className="space-y-1">
+                <p className={`text-right font-mono tabular-nums ${cmp > 0 ? "font-bold text-accent" : ""}`}>
+                  {r.show && <span className="mr-2 text-xs text-white/45">{r.show}</span>}{fmt(r.u, pct)}
+                </p>
+                {!pct && <div className="flex h-1.5 justify-end rounded-full bg-white/5"><div className={`rounded-full ${cmp > 0 ? "bg-accent" : "bg-white/30"}`} style={{ width: share(r.u) }} /></div>}
+              </div>
+              <span className="label mb-0 text-center">{r.label}</span>
+              <div className="space-y-1">
+                <p className={`font-mono tabular-nums ${cmp < 0 ? "font-bold text-accent" : ""}`}>
+                  {hasOpp && op.has[r.key] ? <>{fmt(r.o, pct)}{r.showO && <span className="ml-2 text-xs text-white/45">{r.showO}</span>}</> : "–"}
+                </p>
+                {!pct && hasOpp && op.has[r.key] && <div className="flex h-1.5 rounded-full bg-white/5"><div className={`rounded-full ${cmp < 0 ? "bg-accent" : "bg-white/30"}`} style={{ width: share(r.o) }} /></div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }
