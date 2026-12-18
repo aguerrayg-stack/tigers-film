@@ -8,6 +8,7 @@ import {
   type CoachCut, type StatField, type TallyReport,
 } from "@/lib/tally";
 import type { Game } from "@/lib/types";
+import { saveBoxScore } from "@/lib/importTally";
 
 type Csv = { kind: "csv"; file: File; headers: string[]; rows: Record<string, string>[]; report: TallyReport | null };
 type Cuts = { kind: "cuts"; file: File; name: string; cuts: CoachCut[] };
@@ -57,35 +58,10 @@ export default function TallyImport({ game, imports, isCoach }: {
   }
 
   async function saveCsv(c: Csv) {
-    const supabase = createClient();
-    const storage_path = await saveOriginal(supabase, c.file);
-    const { data: imp, error } = await supabase.from("tally_imports").insert({
-      game_id: game.id, file_name: c.file.name, storage_path, kind: "box_csv",
-      row_count: preview.length, column_map: { ...map, side: sideCol || null }, raw: c.report ?? { rows: c.rows },
-    }).select("id").single();
-    if (error) throw error;
-
-    // Link lines to roster players by jersey number.
-    const { data: roster } = await supabase.from("players").select("id, jersey_number")
-      .eq("team_id", game.team_id).eq("season", game.season).eq("is_opponent", false);
-    const byJersey = new Map((roster ?? []).map((p) => [p.jersey_number, p.id]));
-
-    // The Tally replaces any earlier box score for this game.
-    const del = await supabase.from("player_game_stats").delete().eq("game_id", game.id);
-    if (del.error) throw del.error;
-    const rows = preview.map((r) => ({
-      game_id: game.id, import_id: imp.id, side: r.side, is_team_total: r.is_team_total, extra: r.extra,
-      player_id: r.side === "us" && r.jersey_number ? byJersey.get(String(r.jersey_number)) ?? null : null,
-      ...Object.fromEntries(STAT_FIELDS.map((f) => [f, r[f] ?? null])),
-    }));
-    const ins = await supabase.from("player_game_stats").insert(rows);
-    if (ins.error) throw ins.error;
-
-    // Fill in the final score from the Tally when the game has none yet.
-    if (game.our_score == null && totals.us) {
-      await supabase.from("games").update({ our_score: totals.us, opp_score: totals.opp || null }).eq("id", game.id);
-    }
-    return `Imported ${rows.length} lines (Tigers ${totals.us}${totals.opp ? `, ${game.opponent} ${totals.opp}` : ""}).`;
+    const { lines } = await saveBoxScore(createClient(), game, {
+      file: c.file, rows: preview, report: c.report, rawRows: c.rows, map, sideCol,
+    });
+    return `Imported ${lines} lines (Tigers ${totals.us}${totals.opp ? `, ${game.opponent} ${totals.opp}` : ""}).`;
   }
 
   async function saveCuts(c: Cuts) {
