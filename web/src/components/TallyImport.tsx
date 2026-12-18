@@ -22,6 +22,8 @@ export default function TallyImport({ game, imports, isCoach }: {
   const [loaded, setLoaded] = useState<Csv | Cuts | null>(null);
   const [map, setMap] = useState<Partial<Record<StatField, string>>>({});
   const [sideCol, setSideCol] = useState("");
+  // Files without a team column (Hudl exports one team per file) say which team they are for.
+  const [oneTeam, setOneTeam] = useState<"" | "us" | "opp">("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -37,7 +39,9 @@ export default function TallyImport({ game, imports, isCoach }: {
         if (!headers.length) throw new Error("No header row found.");
         setLoaded({ kind: "csv", file, headers, rows, report });
         setMap(guessColumnMap(headers));
-        setSideCol(headers.find((h) => /^(team|side|squad)$/i.test(h)) ?? "");
+        const side = headers.find((h) => /^(team|side|squad)$/i.test(h)) ?? "";
+        setSideCol(side);
+        setOneTeam(report || side ? "" : /\bopp/i.test(file.name) ? "opp" : "us");
       }
     } catch (e) {
       setLoaded(null);
@@ -46,8 +50,8 @@ export default function TallyImport({ game, imports, isCoach }: {
   }
 
   const preview = useMemo(
-    () => (loaded?.kind === "csv" ? toStatRows(loaded.rows, map, { ourNames: OUR_NAMES, sideColumn: sideCol || undefined }) : []),
-    [loaded, map, sideCol],
+    () => (loaded?.kind === "csv" ? toStatRows(loaded.rows, map, { ourNames: OUR_NAMES, sideColumn: sideCol || undefined, forceSide: oneTeam || undefined }) : []),
+    [loaded, map, sideCol, oneTeam],
   );
   const totals = sideTotals(preview);
 
@@ -59,7 +63,7 @@ export default function TallyImport({ game, imports, isCoach }: {
 
   async function saveCsv(c: Csv) {
     const { lines } = await saveBoxScore(createClient(), game, {
-      file: c.file, rows: preview, report: c.report, rawRows: c.rows, map, sideCol,
+      file: c.file, rows: preview, report: c.report, rawRows: c.rows, map, sideCol, onlySide: oneTeam || undefined,
     });
     return `Imported ${lines} lines (Tigers ${totals.us}${totals.opp ? `, ${game.opponent} ${totals.opp}` : ""}).`;
   }
@@ -145,6 +149,16 @@ export default function TallyImport({ game, imports, isCoach }: {
               </label>
             </div>
           </details>
+          {oneTeam && (
+            <label className="flex items-center gap-2 text-sm">
+              <span className="text-white/60">Stats for</span>
+              <select className="input w-auto py-1" value={oneTeam} onChange={(e) => setOneTeam(e.target.value as "us" | "opp")}>
+                <option value="us">Tigers</option>
+                <option value="opp">{game.opponent}</option>
+              </select>
+              <span className="text-xs text-white/50">Only that team&apos;s lines are replaced.</span>
+            </label>
+          )}
           <div className="max-h-56 overflow-auto rounded border border-line">
             <table className="w-full text-xs">
               <thead className="sticky top-0 bg-panel text-left text-white/60">

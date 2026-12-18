@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import { HUDL_MAP, parseHudlCsv } from "./hudl";
 
 /** Box score fields we store. Keys match player_game_stats columns. */
 export const STAT_FIELDS = [
@@ -40,6 +41,10 @@ const normalize = (h: string) => h.toLowerCase().replace(/[\s_.\-()]/g, "").repl
 
 /** Guess which CSV column feeds each stat field. Coach can change it before saving. */
 export function guessColumnMap(headers: string[]): Partial<Record<StatField, string>> {
+  // Hudl's stats export: fixed columns, and its PF is points, not fouls.
+  if (headers[0] === "#" && headers[1] === "Athletes" && headers.includes("3FGM") && headers.includes("FOUL")) {
+    return Object.fromEntries(Object.entries(HUDL_MAP).filter(([, h]) => headers.includes(h!)));
+  }
   const map: Partial<Record<StatField, string>> = {};
   const used = new Set<string>();
   for (const field of STAT_FIELDS) {
@@ -112,12 +117,14 @@ export function parseCsv(text: string) {
   const report = parseTallyReport(text);
   if (report) {
     const box = report.sections["BOX SCORE"] ?? { headers: [], rows: [] };
-    return { headers: box.headers, rows: box.rows, errors: [], report };
+    return { headers: box.headers, rows: box.rows, errors: [], report, hudl: null };
   }
+  const hudl = parseHudlCsv(text);
+  if (hudl) return { headers: hudl.headers, rows: hudl.rows, errors: [], report: null, hudl };
   const res = Papa.parse<Record<string, string>>(text.replace(/^\uFEFF/, ""), {
     header: true, skipEmptyLines: "greedy", transformHeader: (h) => h.trim(),
   });
-  return { headers: res.meta.fields ?? [], rows: res.data, errors: res.errors, report: null };
+  return { headers: res.meta.fields ?? [], rows: res.data, errors: res.errors, report: null, hudl: null };
 }
 
 /**

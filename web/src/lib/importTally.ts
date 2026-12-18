@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { STAT_FIELDS, sideTotals, type ParsedRow, type StatField, type TallyReport } from "./tally";
 import type { Game } from "./types";
+import { hudlZoneTotals, type HudlCell, type HudlShotDoc } from "./hudlShots";
 
 /**
  * Save a box score for one game: keep the original file, record the import, replace the
@@ -77,4 +78,49 @@ export function dateFromFileName(name: string): string | null {
   const us = /(\d{1,2})[-_.](\d{1,2})[-_.](\d{2,4})/.exec(name);
   if (us) { const y = us[3].length === 2 ? `20${us[3]}` : us[3]; return `${y}-${us[1].padStart(2, "0")}-${us[2].padStart(2, "0")}`; }
   return null;
+}
+
+/**
+ * Put Hudl shot chart zones on a game's box score lines for one side: each athlete chart goes
+ * on the line with the same jersey number (or name). When that side was logged team-only, every
+ * chart is added up onto the team line. Returns what could not be matched.
+ */
+export async function saveHudlZones(supabase: SupabaseClient, gameId: string, side: "us" | "opp", doc: HudlShotDoc) {
+  const { data, error } = await supabase.from("player_game_stats")
+    .select("id, jersey_number, name, is_team_total, fga, extra").eq("game_id", gameId).eq("side", side);
+  if (error) throw error;
+  const lines = (data ?? []) as { id: string; jersey_number: string | null; name: string | null; is_team_total: boolean; fga: number | null; extra: Record<string, unknown> | null }[];
+  if (!lines.length) throw new Error("Import this game's box score (Tally or Hudl stats) first, then its shot charts.");
+  const players = lines.filter((l) => !l.is_team_total && l.name !== "Team" && (l.fga ?? 0) > 0);
+  const teamLine = lines.find((l) => l.name === "Team") ?? lines.find((l) => l.is_team_total);
+  const charts = doc.charts.filter((c) => c.cells.length);
+  const updates = new Map<string, HudlCell[]>();
+  const unmatched: string[] = [];
+
+  const lower = (s: string | null) => (s ?? "").toLowerCase().trim();
+  if (players.length && doc.layout === "athlete") {
+    for (const c of charts) {
+      const hit = players.find((l) => c.jersey && l.jersey_number === c.jersey)
+        ?? players.find((l) => c.name && (lower(l.name) === lower(c.name) || lower(c.name).split(" ").includes(lower(l.name))));
+      if (hit) updates.set(hit.id, [...(updates.get(hit.id) ?? []), ...c.cells]);
+      else unmatched.push(c.label);
+    }
+  } else if (teamLine) {
+    updates.set(teamLine.id, charts.flatMap((c) => c.cells));
+  } else {
+    throw new Error("This is a whole-team shot chart; pick the per-athlete one (Group by Athlete) for this game.");
+  }
+
+  for (const [id, cells] of updates) {
+    const z = hudlZoneTotals(cells);
+    const line = lines.find((l) => l.id === id)!;
+    const extra = {
+      ...(line.extra ?? {}),
+      "RIM M": String(z.rim.m), "RIM A": String(z.rim.a), "MID M": String(z.mid.m), "MID A": String(z.mid.a),
+      hudl_zones: cells, zones_from: "hudl",
+    };
+    const { error: e } = await supabase.from("player_game_stats").update({ extra }).eq("id", id);
+    if (e) throw e;
+  }
+  return { matched: updates.size, unmatched };
 }
