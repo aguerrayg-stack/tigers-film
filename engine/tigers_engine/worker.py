@@ -110,6 +110,13 @@ class Engine:
         )
         return claimed[0] if claimed else None
 
+    def set_progress(self, job: dict, x: float) -> None:
+        """Progress is only for show: a Wi-Fi blip here must not kill an hour-long job."""
+        try:
+            self.db.table("engine_jobs").update({"progress": round(x, 3)}).eq("id", job["id"]).execute()
+        except Exception as e:  # noqa: BLE001
+            log.warning("Progress update failed (%s); carrying on", e)
+
     def run_job(self, job: dict) -> None:
         # Keep the Mac from idle-sleeping while a job runs (a closed lid still sleeps it).
         awake = None
@@ -158,7 +165,7 @@ class Engine:
         self.db.table("games").update({"film_status": "processing", "film_message": "Reading the scoreboard…"}).eq("id", game["id"]).execute()
 
         def progress(x: float) -> None:
-            self.db.table("engine_jobs").update({"progress": round(x * 0.5, 3)}).eq("id", job["id"]).execute()
+            self.set_progress(job, x * 0.5)
 
         log.info("Reading the scoreboard in %s", src.name)
         layouts = {"custom": Layout.from_json(game["scoreboard"])} if game.get("scoreboard") else LAYOUTS
@@ -256,8 +263,7 @@ class Engine:
                 self.db.table("events").update({"clip_status": "error"}).eq("id", ev["id"]).execute()
                 failed += 1
             done_share = (i + 1) / len(events)
-            self.db.table("engine_jobs").update(
-                {"progress": round(progress_from + (1 - progress_from) * done_share, 3)}).eq("id", job["id"]).execute()
+            self.set_progress(job, progress_from + (1 - progress_from) * done_share)
 
         msg = f"Cut {done} clips" + (f", {failed} failed" if failed else "") + "."
         notes = []
