@@ -11,7 +11,7 @@ const GAME_COLS = "id, game_date, opponent, location, season, our_score, opp_sco
 
 /** Every box score line and confirmed made basket for a team's season, newest game first. */
 export async function loadSeason(supabase: SupabaseClient, teamId: string, season: string) {
-  const [{ data: seasons }, { data: lines }, { data: events }, located] = await Promise.all([
+  const [{ data: seasons }, { data: lines }, { data: events }, shotRows] = await Promise.all([
     supabase.from("games").select("season").eq("team_id", teamId),
     supabase.from("player_game_stats").select(`*, games!inner(${GAME_COLS}, team_id)`)
       .eq("games.team_id", teamId).eq("games.season", season),
@@ -28,7 +28,9 @@ export async function loadSeason(supabase: SupabaseClient, teamId: string, seaso
     seasons: [...new Set((seasons ?? []).map((s) => s.season as string))].sort().reverse(),
     lines: all,
     events: (events ?? []) as SeasonEvent[],
-    located,
+    // Spots placed on the court (Tiger Tally app) vs Hudl's zone counts (one row per attempt, no real spot).
+    located: shotRows.filter((s) => s.source !== "hudl"),
+    hudl: shotRows.filter((s) => s.source === "hudl"),
   };
 }
 
@@ -57,17 +59,13 @@ export function byGame(lines: SeasonLine[]) {
 
 /**
  * Games for the season charts: every game with a box score or located shots, newest first.
- * Located shots win for a side when present (each attempt has a spot); otherwise the box score's zones.
+ * Located shots win for a side when present (each attempt has a spot), then Hudl's zones, then the box score's.
  */
-export function seasonGames(lines: SeasonLine[], located: SeasonShot[]) {
-  const map = new Map<string, { game: GameRef; lines: SeasonLine[]; shots: SeasonShot[] }>();
-  for (const l of lines) {
-    const g = map.get(l.game_id) ?? { game: l.games, lines: [], shots: [] };
-    g.lines.push(l); map.set(l.game_id, g);
-  }
-  for (const s of located) {
-    const g = map.get(s.game_id) ?? { game: s.games, lines: [], shots: [] };
-    g.shots.push(s); map.set(s.game_id, g);
-  }
+export function seasonGames(lines: SeasonLine[], located: SeasonShot[], hudl: SeasonShot[] = []) {
+  const map = new Map<string, { game: GameRef; lines: SeasonLine[]; shots: SeasonShot[]; hudl: SeasonShot[] }>();
+  const of = (id: string, game: GameRef) => { const g = map.get(id) ?? { game, lines: [], shots: [], hudl: [] }; map.set(id, g); return g; };
+  for (const l of lines) of(l.game_id, l.games).lines.push(l);
+  for (const s of located) of(s.game_id, s.games).shots.push(s);
+  for (const s of hudl) of(s.game_id, s.games).hudl.push(s);
   return [...map.values()].sort((a, b) => b.game.game_date.localeCompare(a.game.game_date));
 }

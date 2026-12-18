@@ -7,9 +7,9 @@ import { createClient } from "@/lib/supabase/client";
 import { seasonFor } from "@/lib/season";
 import { FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCsv, sideTotals, toStatRows, type ParsedRow, type StatField, type TallyReport } from "@/lib/tally";
 import { dateFromFileName, gameFromMeta, saveBoxScore, saveHudlZones } from "@/lib/importTally";
-import { readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
+import { docFromHudlZones, isHudlZonesJson, readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
 import { isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
-import { saveTallyShots } from "@/lib/importShots";
+import { saveHudlShots, saveTallyShots } from "@/lib/importShots";
 
 const OUR_NAMES = ["mercedes", "tigers"];
 
@@ -107,6 +107,18 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
       try {
         if (/\.json$/i.test(file.name) || file.type === "application/json") {
           const json = JSON.parse(await file.text());
+          if (isHudlZonesJson(json)) {
+            json.games.forEach((g, i) => {
+              const doc = docFromHudlZones(g);
+              const charts = doc.charts.filter((c) => c.cells.length);
+              const hit = matchGame(games, g.date, g.opponent);
+              const fg = charts.flatMap((c) => c.cells).reduce((t, c) => ({ m: t.m + c.m, a: t.a + c.a }), { m: 0, a: 0 });
+              next.push({ ...base, key: `hudl-zones:${file.name}:${i}`, kind: "shots", shots: doc, teams: g.side, date: hit?.game_date ?? g.date,
+                opponent: hit?.opponent ?? g.opponent, location: g.location ?? doc.title?.location ?? "home", gameId: hit?.id ?? "new", status: "ready",
+                note: `Hudl shot chart · ${g.side === "us" ? "Tigers" : "opponent"} · ${charts.length} athletes · FG ${fg.m}-${fg.a}` });
+            });
+            continue;
+          }
           if (!isTallyHistory(json)) throw new Error("not a Tiger Tally history export");
           const hist = parseTallyHistory(json, OUR_NAMES);
           if (!hist.length) throw new Error("no games in this Tiger Tally history");
@@ -232,10 +244,26 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
         let game = games.find((g) => g.id === it.gameId)
           ?? games.find((g) => g.game_date === it.date && sameTeam(g.opponent, it.opponent));
         if (it.kind === "shots") {
-          if (!game) throw new Error("Import this game's box score first (Tally or Hudl stats), then its shot chart.");
-          const { matched, unmatched } = await saveHudlZones(supabase, game.id, it.teams === "opp" ? "opp" : "us", it.shots!);
-          update(it.key, { status: "done", gameId: game.id,
-            note: `Zones on ${matched} line${matched === 1 ? "" : "s"}${unmatched.length ? ` · not matched: ${unmatched.join(", ")}` : ""}` });
+          const side = it.teams === "opp" ? "opp" : "us";
+          if (!game) {
+            // A game only Hudl has: create it so its shot chart has a home.
+            const { data, error } = await supabase.from("games").insert({
+              team_id: teamId, season: seasonFor(it.date), game_date: it.date, opponent: it.opponent, location: it.location, kind: "game",
+            }).select("id, team_id, season, game_date, opponent, our_score").single();
+            if (error) throw error;
+            game = { ...data, has_tally: false };
+            games.push(game);
+          }
+          // Every attempt by Hudl zone, for each player (the game's shot chart page and season charts).
+          const n = await saveHudlShots(supabase, game.id, side, it.shots!);
+          // Zones on the box score lines too, when the game has a box score for that side.
+          const { count } = await supabase.from("player_game_stats").select("id", { count: "exact", head: true }).eq("game_id", game.id).eq("side", side);
+          let onLines = "";
+          if (count) {
+            const { matched, unmatched } = await saveHudlZones(supabase, game.id, side, it.shots!);
+            onLines = ` · zones on ${matched} box score line${matched === 1 ? "" : "s"}${unmatched.length ? ` (not matched: ${unmatched.join(", ")})` : ""}`;
+          }
+          update(it.key, { status: "done", gameId: game.id, note: `${n} Hudl shots saved${onLines}` });
           continue;
         }
         if (!game && it.kind === "locs") {

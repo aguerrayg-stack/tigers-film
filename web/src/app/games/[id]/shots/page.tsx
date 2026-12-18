@@ -4,6 +4,7 @@ import { getSession } from "@/lib/supabase/server";
 import type { ClipEvent, Game, StatLine } from "@/lib/types";
 import GameShots from "@/components/GameShots";
 import type { LocShot } from "@/lib/shots";
+import { hudlShotsFromLines } from "@/lib/hudlShots";
 
 export default async function GameShotsPage({ params }: PageProps<"/games/[id]/shots">) {
   const { id } = await params;
@@ -19,6 +20,13 @@ export default async function GameShotsPage({ params }: PageProps<"/games/[id]/s
   ]);
   if (!game) notFound();
   const g = game as Game;
+  const rows = (located ?? []) as LocShot[];
+  const lines = (stats ?? []) as StatLine[];
+  // Hudl zones: saved per attempt, or (older imports) kept on the box score lines.
+  let hudl = rows.filter((s) => s.source === "hudl");
+  for (const side of ["us", "opp"] as const) {
+    if (!hudl.some((s) => s.side === side)) hudl = [...hudl, ...hudlShotsFromLines(g.id, lines.filter((l) => l.side === side))];
+  }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline gap-3">
@@ -28,7 +36,7 @@ export default async function GameShotsPage({ params }: PageProps<"/games/[id]/s
         {g.our_score != null && <span className="font-mono text-lg">{g.our_score}-{g.opp_score}</span>}
         <Link href="/shots" className="ml-auto muted hover:text-white">Season shot charts →</Link>
       </div>
-      <GameShots game={g} stats={(stats ?? []) as StatLine[]} events={(events ?? []) as ClipEvent[]} located={(located ?? []) as LocShot[]}
+      <GameShots game={g} stats={lines} events={(events ?? []) as ClipEvent[]} located={rows.filter((s) => s.source !== "hudl")} hudl={hudl}
         ourName={team.short_name || team.name} isCoach={role === "coach"} />
     </div>
   );

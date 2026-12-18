@@ -37,10 +37,12 @@ const REGION: Record<Zone, string> = {
 // Where each zone's label sits (court feet).
 const LABEL_AT: Record<Zone, [number, number]> = { rim: [0, 10.4], mid: [-12.6, 5.4], three: [0, 27] };
 
-export default function ShotChart({ zones, shots = [], attempts = [], unknown2a = 0, title, onPlace, placing, selected, onSelect }: {
+export default function ShotChart({ zones, shots = [], attempts = [], zoneShots, unknown2a = 0, title, onPlace, placing, selected, onSelect }: {
   zones: ZoneTotals; shots?: FilmShot[]; unknown2a?: number; title?: string;
-  /** Every attempt with its spot (made and missed), e.g. from the Tiger Tally app. */
+  /** Every attempt with its spot (made and missed), e.g. from the Tiger Tally app. Drawn as dots. */
   attempts?: LocShot[];
+  /** Attempts for the finer zone table (defaults to attempts); may include Hudl zone counts, which have no real spot. */
+  zoneShots?: LocShot[];
   /** Coach is placing a shot: a click on the court reports its spot in court feet. */
   onPlace?: (x: number, y: number) => void; placing?: boolean;
   selected?: string | null; onSelect?: (id: string) => void;
@@ -155,7 +157,7 @@ export default function ShotChart({ zones, shots = [], attempts = [], unknown2a 
         )}
       </div>
       <ZoneTable zones={zones} unknown2a={unknown2a} />
-      {attempts.length > 0 && <FineZoneTable attempts={attempts} />}
+      {(zoneShots ?? attempts).length > 0 && <FineZoneTable attempts={zoneShots ?? attempts} />}
     </figure>
   );
 }
@@ -201,10 +203,11 @@ export function FineZoneTable({ attempts }: { attempts: LocShot[] }) {
     return { m: xs.filter((a) => a.made).length, a: xs.length };
   };
   const left = side((a) => Number(a.x) < -1), right = side((a) => Number(a.x) > 1);
+  const fromHudl = attempts.filter((a) => a.source === "hudl").length;
   return (
     <table className="w-full text-sm">
       <thead className="text-left text-xs text-white/60">
-        <tr><th className="py-1">Spot ({attempts.length} located shots)</th><th className="text-right">FG</th><th className="text-right">FG%</th></tr>
+        <tr><th className="py-1">Spot ({fromHudl === attempts.length ? `${attempts.length} shots, Hudl zones` : fromHudl ? `${attempts.length - fromHudl} located shots + ${fromHudl} from Hudl zones` : `${attempts.length} located shots`})</th><th className="text-right">FG</th><th className="text-right">FG%</th></tr>
       </thead>
       <tbody className="font-mono">
         {FINE_ORDER.filter((z) => f[z].a).map((z) => (

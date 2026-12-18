@@ -16,11 +16,14 @@ type Who = { key: string; side: "us" | "opp"; label: string; line?: StatLine; je
  * One game's shot charts: each team and each player, from the Tally's zone numbers and
  * the made baskets confirmed on film. The coach can watch a make and tap where it was shot.
  */
-export default function GameShots({ game, stats, events, located = [], ourName, isCoach }: {
+export default function GameShots({ game, stats, events, located = [], hudl = [], ourName, isCoach }: {
   game: Game; stats: StatLine[]; events: ClipEvent[]; located?: LocShot[]; ourName: string; isCoach: boolean;
+  /** Hudl's shot chart zones, one row per attempt at its zone (no real spot). */
+  hudl?: LocShot[];
 }) {
   const router = useRouter();
   const [who, setWho] = useState("team:us");
+  const [source, setSource] = useState<"tally" | "hudl">("tally");
   const [sel, setSel] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -34,20 +37,29 @@ export default function GameShots({ game, stats, events, located = [], ourName, 
       list.push({ key: scorerKey(l), side: l.side, label: `#${l.jersey_number} ${l.name ?? ""}`.trim(), line: l, jersey: l.jersey_number });
     }
     // Players who only show up in the located shots (no box score line for them).
-    for (const s of located) {
+    for (const s of [...located, ...hudl]) {
       if (!s.jersey || list.some((p) => p.side === s.side && p.jersey === s.jersey)) continue;
       list.push({ key: `${s.side}:${s.jersey}:${(s.player_name ?? "").toLowerCase()}`, side: s.side, label: `#${s.jersey} ${s.player_name ?? ""}`.trim(), jersey: s.jersey });
     }
     const num = (p: Who) => (p.key.startsWith("team:") ? -1 : Number(p.jersey) || 0);
     return list.sort((a, b) => num(a) - num(b));
-  }, [stats, located, ourName, game.opponent]);
+  }, [stats, located, hudl, ourName, game.opponent]);
   const current = people.find((p) => p.key === who) ?? people[0];
 
   const isTeam = current.key.startsWith("team:");
   const sideLines = stats.filter((l) => l.side === current.side);
-  const spots = located.filter((s) => s.side === current.side && (isTeam || s.jersey === current.jersey));
-  const { zones, unknown2a } = spots.length
-    ? { zones: zonesOfShots(spots), unknown2a: 0 }
+  const sideTally = located.some((s) => s.side === current.side);
+  const sideHudl = hudl.some((s) => s.side === current.side);
+  // Tiger Tally spots unless the coach picks Hudl, or this side only has Hudl.
+  const useHudl = sideHudl && (source === "hudl" || !sideTally);
+  const pick = (list: LocShot[]) => list.filter((s) => s.side === current.side && (isTeam || s.jersey === current.jersey));
+  const hudlSpots = useHudl ? pick(hudl) : [];
+  const spots = useHudl ? [] : pick(located);
+  const counted = useHudl ? hudlSpots : spots;
+  const { zones, unknown2a } = useHudl || spots.length
+    ? { zones: zonesOfShots(counted), unknown2a: 0 }
+    : !current.line && !isTeam
+    ? { zones: zonesOfShots([]), unknown2a: 0 }
     : isTeam
     ? teamZones(sideLines)
     : (() => { const z = zonesOfLine(current.line!); return { zones: z, unknown2a: z.known ? 0 : Math.max(0, (current.line!.fga ?? 0) - (current.line!.fg3a ?? 0) - z.rim.a - z.mid.a) }; })();
@@ -92,7 +104,7 @@ export default function GameShots({ game, stats, events, located = [], ourName, 
     </button>
   );
 
-  if (!stats.length && !located.length) {
+  if (!stats.length && !located.length && !hudl.length) {
     return <section className="card"><p className="muted">Import this game&apos;s Tiger Tally file first. The shot chart is built from its rim, mid and 3-point numbers.</p></section>;
   }
 
@@ -103,13 +115,31 @@ export default function GameShots({ game, stats, events, located = [], ourName, 
         <div className="flex flex-wrap gap-2">{people.filter((p) => p.side === "opp").map(chip)}</div>
       </div>
 
+      {sideTally && sideHudl && (
+        <div className="flex items-center gap-2 text-sm" role="group" aria-label="Shot chart source">
+          <span className="text-white/60">Chart from</span>
+          {(["tally", "hudl"] as const).map((k) => (
+            <button key={k} onClick={() => setSource(k)} aria-pressed={source === k}
+              className={`rounded-md border px-3 py-1 ${source === k ? "border-accent bg-accent text-black" : "border-line hover:bg-white/5"}`}>
+              {k === "tally" ? "Tiger Tally (every shot placed)" : "Hudl (shot zones)"}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section className="card">
           <ShotChart title={`${current.label} · ${game.location === "away" ? "@" : "vs"} ${game.opponent}`} zones={zones}
-            unknown2a={unknown2a} shots={mine} attempts={spots} placing={placing} onPlace={place} selected={sel} onSelect={setSel} />
+            unknown2a={unknown2a} shots={mine} attempts={spots} zoneShots={counted} placing={placing} onPlace={place} selected={sel} onSelect={setSel} />
         </section>
 
         <section className="card space-y-3">
+          {useHudl && (
+            <p className="text-sm text-white/70">
+              From Hudl&apos;s shot chart: {hudlSpots.length} shots, {hudlSpots.filter((s) => s.made).length} made, counted by Hudl&apos;s zones.
+              Hudl tags the zone, not the exact spot, so there are no dots.{sideTally ? " Switch to Tiger Tally to see every shot placed." : ""}
+            </p>
+          )}
           {spots.length > 0 && (
             <p className="text-sm text-white/70">
               Every dot and × is a shot the manager placed in the Tiger Tally app ({spots.length} shots, {spots.filter((s) => s.made).length} made).
