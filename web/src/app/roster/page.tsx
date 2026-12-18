@@ -2,6 +2,8 @@ import { getSession } from "@/lib/supabase/server";
 import { seasonFor } from "@/lib/season";
 import { addPlayer, removePlayer } from "../actions";
 
+export const metadata = { title: "Roster" };
+
 export default async function Roster() {
   const { supabase, team, role } = await getSession();
   if (!team) return null;

@@ -2,6 +2,8 @@ import Link from "next/link";
 import { getSession } from "@/lib/supabase/server";
 import { createPlaylist } from "../actions";
 
+export const metadata = { title: "Playlists" };
+
 export default async function Playlists() {
   const { supabase, team, role } = await getSession();
   if (!team) return null;

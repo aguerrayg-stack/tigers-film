@@ -7,6 +7,8 @@ import { loadSeason, seasonGames } from "@/lib/seasonShots";
 import { ZONES, addZones, emptyZones, filmShots, fmtPct, teamZones, zonesOfLine, zonesOfShots, type ZoneTotals } from "@/lib/shots";
 import ShotChart from "@/components/ShotChart";
 
+export const metadata = { title: "Shot charts" };
+
 const ma = (z: { m: number; a: number }) => `${z.m}-${z.a}`;
 
 export default async function SeasonShots({ searchParams }: PageProps<"/shots">) {

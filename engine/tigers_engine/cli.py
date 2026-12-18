@@ -19,7 +19,7 @@ PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
 
 def cmd_setup(_: argparse.Namespace) -> None:
-    print("Tigers Film engine setup. Values are saved to", config.CONFIG_FILE)
+    print("War Room engine setup. Values are saved to", config.CONFIG_FILE)
     url = input("Supabase project URL (https://xxxx.supabase.co): ").strip()
     key = getpass.getpass("Supabase secret key (Project Settings > API Keys; stays on this Mac): ").strip()
     team = input("Team ID (shown on the app's Roster page): ").strip()

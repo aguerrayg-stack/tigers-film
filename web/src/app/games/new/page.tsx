@@ -1,6 +1,8 @@
 import { createGame } from "../../actions";
 import TodayInput from "@/components/TodayInput";
 
+export const metadata = { title: "Add a game" };
+
 export default function NewGame() {
   return (
     <div className="mx-auto max-w-lg card">
