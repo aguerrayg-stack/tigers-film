@@ -3,34 +3,30 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Suspense } from "react";
 import Link from "next/link";
 import { getSession } from "@/lib/supabase/server";
+import NavLinks from "@/components/NavLinks";
+import { Wordmark } from "@/components/Logo";
 import "./globals.css";
 
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Tigers Film",
-  description: "Game film, Tiger Tally stats and clips for the Mercedes Tigers",
+  title: { default: "War Room", template: "%s · War Room" },
+  applicationName: "War Room",
+  description: "War Room: game film, Tiger Tally stats, shot charts and clips for the Mercedes Tigers",
+  appleWebApp: { title: "War Room", statusBarStyle: "black-translucent" },
 };
-export const viewport: Viewport = { themeColor: "#0b1220" };
+export const viewport: Viewport = { themeColor: "#070b14" };
 
 async function Nav() {
   const { user, team } = await getSession();
   return (
     <>
-      {team && (
-        <>
-          <Link href="/" className="hover:text-accent">Games</Link>
-          <Link href="/shots" className="hover:text-accent">Shot charts</Link>
-          <Link href="/playlists" className="hover:text-accent">Playlists</Link>
-          <Link href="/roster" className="hover:text-accent">Roster</Link>
-          <Link href="/import" className="hover:text-accent">Import</Link>
-        </>
-      )}
-      <span className="ml-auto muted">{team?.name}</span>
+      {team && <NavLinks />}
+      <span className="ml-auto hidden truncate text-xs text-white/50 md:inline">{team?.name}</span>
       {user && (
-        <form action="/auth/signout" method="post">
-          <button className="muted hover:text-white">Sign out</button>
+        <form action="/auth/signout" method="post" className="ml-auto shrink-0 md:ml-0">
+          <button className="rounded-md px-2.5 py-1.5 text-white/60 transition hover:bg-white/5 hover:text-white">Sign out</button>
         </form>
       )}
     </>
@@ -41,15 +37,19 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col font-sans">
-        <header className="border-b border-line">
-          <nav className="mx-auto flex max-w-6xl items-center gap-5 px-4 py-3 text-sm">
-            <Link href="/" className="font-bold text-accent">Tigers Film</Link>
+        <header className="sticky top-0 z-30 border-b border-line/80 bg-background/75 backdrop-blur-md">
+          <div className="h-0.5 bg-gradient-to-r from-accent via-accent-2 to-transparent" />
+          <nav className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-sm md:flex-nowrap">
+            <Link href="/" className="mr-2 shrink-0" aria-label="War Room home"><Wordmark /></Link>
             <Suspense><Nav /></Suspense>
           </nav>
         </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
           <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
         </main>
+        <footer className="border-t border-line/60 py-4 text-center text-xs text-white/35">
+          War Room · Mercedes Tigers basketball
+        </footer>
       </body>
     </html>
   );

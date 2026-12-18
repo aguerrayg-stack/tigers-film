@@ -271,7 +271,7 @@ class Engine:
             self.heartbeat()
 
     def run_forever(self) -> None:
-        log.info("Tigers Film engine %s on %s watching %s", __version__, self.cfg.host, self.cfg.inbox)
+        log.info("War Room engine %s on %s watching %s", __version__, self.cfg.host, self.cfg.inbox)
         while True:
             try:
                 self.tick()

@@ -2,6 +2,8 @@ import { notFound } from "next/navigation";
 import { getSession } from "@/lib/supabase/server";
 import BulkImport, { type ExistingGame } from "@/components/BulkImport";
 
+export const metadata = { title: "Import" };
+
 export default async function ImportPage() {
   const { supabase, team, role } = await getSession();
   if (!team) notFound();

@@ -104,7 +104,7 @@ export default function FilmPanel({ game, files, beats, isCoach }: {
             {files.length ? (
               <div className="flex gap-2">
                 <select className="input" value={fileId} onChange={(e) => setFileId(e.target.value)}>
-                  <option value="">Choose a file from the Tigers Film inbox…</option>
+                  <option value="">Choose a file from the film inbox on your Mac…</option>
                   {files.map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.file_name} · {fmtTime(f.duration_s)}{f.height ? ` · ${f.height}p` : ""} · {f.host}

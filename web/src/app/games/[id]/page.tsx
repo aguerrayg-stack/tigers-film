@@ -42,32 +42,48 @@ export default async function GamePage({ params }: PageProps<"/games/[id]">) {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-baseline gap-3">
-        <h1 className="text-2xl font-bold">{g.location === "away" ? "@ " : "vs "}{g.opponent}</h1>
-        <span className="font-mono text-white/70">{g.game_date}</span>
-        {g.our_score != null && <span className="font-mono text-lg">{g.our_score}-{g.opp_score}</span>}
-        <Link href={`/games/${g.id}/shots`} className="btn-ghost ml-auto">Shot chart</Link>
-        {isCoach && (
-          <form action={deleteGame}>
-            <input type="hidden" name="id" value={g.id} />
-            <button className="muted hover:text-red-400">Delete game</button>
-          </form>
+      <div className="flex flex-wrap items-end gap-3">
+        <div>
+          <Link href="/" className="eyebrow hover:underline">← Games</Link>
+          <h1 className="text-3xl font-bold">{g.location === "away" ? "@ " : "vs "}{g.opponent}</h1>
+          <p className="font-mono text-sm text-white/55">{g.game_date}{g.kind !== "game" ? ` · ${g.kind}` : ""}</p>
+        </div>
+        {g.our_score != null && g.opp_score != null && (
+          <span className={`rounded-lg px-3 py-1 font-mono text-xl font-bold tabular-nums ${
+            g.our_score > g.opp_score ? "bg-win/15 text-win" : g.our_score < g.opp_score ? "bg-loss/15 text-loss" : "bg-white/5"}`}>
+            {g.our_score > g.opp_score ? "W" : g.our_score < g.opp_score ? "L" : "T"} {g.our_score}-{g.opp_score}
+          </span>
         )}
+        <div className="ml-auto flex items-center gap-3">
+          <Link href={`/games/${g.id}/shots`} className="btn">Shot chart</Link>
+          {isCoach && (
+            <form action={deleteGame}>
+              <input type="hidden" name="id" value={g.id} />
+              <button className="muted hover:text-red-400">Delete game</button>
+            </form>
+          )}
+        </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <nav className="z-20 md:sticky md:top-[3.4rem] -mx-1 flex gap-1 overflow-x-auto rounded-xl border border-line bg-background/80 p-1 text-sm backdrop-blur-md">
+        {[["#setup", "Film & Tally"], ["#made-baskets", "Made baskets"], ["#clips", "Coach clips"], ["#box-score", "Box score"], ...(report?.sections?.["LINEUP REVIEW"] ? [["#lineups", "Lineups"]] : [])].map(([href, label]) => (
+          <a key={href} href={href} className="nav-link">{label}</a>
+        ))}
+      </nav>
+
+      <div id="setup" className="grid gap-4 lg:grid-cols-2">
         <FilmPanel game={g} files={(files ?? []) as EngineFile[]} beats={beats ?? []} isCoach={isCoach} />
         <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />
       </div>
 
-      <MadeBaskets game={g} events={auto} stats={(stats ?? []) as StatLine[]} job={(jobs?.[0] ?? null) as EngineJob | null}
-        ourName={team.short_name || team.name} isCoach={isCoach} />
+      <div id="made-baskets"><MadeBaskets game={g} events={auto} stats={(stats ?? []) as StatLine[]} job={(jobs?.[0] ?? null) as EngineJob | null}
+        ourName={team.short_name || team.name} isCoach={isCoach} /></div>
 
-      <ClipBoard game={g} events={coachClips} playlists={playlists ?? []} isCoach={isCoach} />
+      <div id="clips"><ClipBoard game={g} events={coachClips} playlists={playlists ?? []} isCoach={isCoach} /></div>
 
-      <BoxScore game={g} stats={(stats ?? []) as StatLine[]} />
+      <div id="box-score"><BoxScore game={g} stats={(stats ?? []) as StatLine[]} /></div>
 
-      <Lineups report={report} />
+      <div id="lineups"><Lineups report={report} /></div>
     </div>
   );
 }

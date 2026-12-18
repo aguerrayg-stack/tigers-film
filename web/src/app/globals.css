@@ -1,33 +1,89 @@
 @import "tailwindcss";
 
+/* War Room palette: deep night navy, tiger orange, gold highlight. */
 :root {
-  --background: #0b1220;
-  --foreground: #e8edf5;
-  --panel: #121b2e;
-  --line: #24324d;
-  --accent: #f5a524;
+  --background: #070b14;
+  --foreground: #e9eef6;
+  --panel: #0e1525;
+  --panel-2: #131c30;
+  --line: #1f2a42;
+  --accent: #ff8a1f;
+  --accent-2: #ffc247;
+  --win: #34d399;
+  --loss: #f87171;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-panel: var(--panel);
+  --color-panel-2: var(--panel-2);
   --color-line: var(--line);
   --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+  --color-win: var(--win);
+  --color-loss: var(--loss);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
+html { color-scheme: dark; }
+
 body {
-  background: var(--background);
+  background:
+    radial-gradient(1200px 500px at 15% -10%, rgba(255, 138, 31, 0.10), transparent 60%),
+    radial-gradient(900px 420px at 100% 0%, rgba(37, 125, 224, 0.10), transparent 60%),
+    var(--background);
+  background-attachment: fixed;
   color: var(--foreground);
 }
 
+::selection { background: rgba(255, 138, 31, 0.35); }
+
+h1 { letter-spacing: -0.015em; }
+
 @layer components {
-  .card { @apply rounded-xl border border-line bg-panel p-4; }
-  .btn { @apply inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-black hover:brightness-110 disabled:opacity-50; }
-  .btn-ghost { @apply inline-flex items-center gap-2 rounded-lg border border-line px-3 py-2 text-sm hover:bg-white/5 disabled:opacity-50; }
-  .input { @apply w-full rounded-lg border border-line bg-background px-3 py-2 text-sm outline-none focus:border-accent; }
-  .label { @apply mb-1 block text-xs font-medium uppercase tracking-wide text-white/60; }
+  .card {
+    @apply rounded-2xl border border-line bg-panel/90 p-4 shadow-lg shadow-black/20 transition-colors;
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 40%);
+  }
+  a.card:hover, .card-link:hover { @apply border-accent/70; }
+  .btn {
+    @apply inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-black shadow-md shadow-accent/20 transition hover:brightness-110 active:translate-y-px focus-visible:ring-2 focus-visible:ring-accent-2 focus-visible:outline-none disabled:opacity-50;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center gap-2 rounded-lg border border-line bg-white/[0.02] px-3 py-2 text-sm transition hover:border-accent/60 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50;
+  }
+  .input {
+    @apply w-full rounded-lg border border-line bg-background/80 px-3 py-2 text-sm outline-none transition placeholder:text-white/30 focus:border-accent focus:ring-2 focus:ring-accent/25;
+  }
+  .label { @apply mb-1 block text-xs font-medium tracking-wide text-white/60 uppercase; }
   .muted { @apply text-sm text-white/60; }
+  .eyebrow { @apply text-[11px] font-semibold tracking-[0.18em] text-accent uppercase; }
+  .chip { @apply inline-flex items-center rounded-full border border-line bg-white/5 px-2 py-0.5 text-xs text-white/70; }
+  .nav-link { @apply rounded-md px-2.5 py-1.5 whitespace-nowrap text-white/70 transition hover:bg-white/5 hover:text-white; }
+  .nav-link-active { @apply bg-accent/15 text-accent hover:bg-accent/20 hover:text-accent; }
 }
+
+/* Section headings inside cards get a small tiger-orange marker. */
+.card h2:first-child,
+.card > div:first-child > h2:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.card h2:first-child::before,
+.card > div:first-child > h2:first-child::before {
+  content: "";
+  width: 4px;
+  height: 1em;
+  border-radius: 2px;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Tables read better with a quiet header row and hover. */
+.card table thead th { color: rgb(255 255 255 / 0.55); font-weight: 600; }
+.card table tbody tr:hover { background: rgb(255 255 255 / 0.025); }
+
+html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
