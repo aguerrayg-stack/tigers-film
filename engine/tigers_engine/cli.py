@@ -91,7 +91,7 @@ def cmd_install_service(_: argparse.Namespace) -> None:
         "EnvironmentVariables": {"PATH": path},
         "StandardOutPath": str(logs / "engine.log"),
         "StandardErrorPath": str(logs / "engine.log"),
-        "ProcessType": "Background",
+        "ProcessType": "Standard",
     }))
     subprocess.run(["launchctl", "unload", str(PLIST)], capture_output=True)
     subprocess.run(["launchctl", "load", "-w", str(PLIST)], check=True)

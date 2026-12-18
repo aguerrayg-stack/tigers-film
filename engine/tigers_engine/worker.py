@@ -6,6 +6,10 @@ thumbnails go to Supabase Storage.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -107,6 +111,10 @@ class Engine:
         return claimed[0] if claimed else None
 
     def run_job(self, job: dict) -> None:
+        # Keep the Mac from idle-sleeping while a job runs (a closed lid still sleeps it).
+        awake = None
+        if sys.platform == "darwin" and shutil.which("caffeinate"):
+            awake = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
         try:
             if job["kind"] == "cut_clips":
                 msg = self.cut_clips(job)
@@ -122,6 +130,9 @@ class Engine:
                 {"status": "error", "message": str(e)[:500], "finished_at": now()}).eq("id", job["id"]).execute()
             if job.get("game_id"):
                 self.db.table("games").update({"film_status": "error", "film_message": str(e)[:300]}).eq("id", job["game_id"]).execute()
+        finally:
+            if awake:
+                awake.terminate()
 
     def _film(self, job: dict) -> tuple[dict, dict, Path] | None:
         """The game and its film file on this Mac, or None if the game has no Mac film."""
@@ -271,8 +282,21 @@ class Engine:
             self.run_job(job)
             self.heartbeat()
 
+    def resume_interrupted(self) -> None:
+        """Jobs this Mac was running when the engine stopped (restart, crash, upgrade) go back in the queue."""
+        rows = (
+            self.db.table("engine_jobs").update({"status": "queued", "host": None, "progress": 0})
+            .eq("team_id", self.cfg.team_id).eq("status", "running").eq("host", self.cfg.host).execute().data
+        )
+        if rows:
+            log.info("Restarting %d job(s) that were cut off", len(rows))
+
     def run_forever(self) -> None:
         log.info("War Room engine %s on %s watching %s", __version__, self.cfg.host, self.cfg.inbox)
+        try:
+            self.resume_interrupted()
+        except Exception:  # noqa: BLE001
+            log.exception("Could not re-queue interrupted jobs")
         while True:
             try:
                 self.tick()
