@@ -172,3 +172,35 @@ export function filmShots(events: (ClipEvent & { shot_x?: number | null; shot_y?
 export function seasonKey(side: "us" | "opp", jersey: string | null, opponent?: string) {
   return side === "us" ? `us:${jersey ?? ""}` : `opp:${(opponent ?? "").toLowerCase()}:${jersey ?? ""}`;
 }
+
+/** A field goal attempt with the spot it was taken from (the shots table: Tiger Tally app, later the engine). */
+export type LocShot = {
+  id: string; game_id: string; side: "us" | "opp"; jersey: string | null; player_name: string | null;
+  made: boolean; points: number; x: number; y: number; zone: FineZone | null; period: number | null;
+  clock_s: number | null; source: string;
+};
+
+/** Made-attempted by zone from located shots. Every attempt has a spot, so the split is known. */
+export function zonesOfShots(shots: LocShot[]): ZoneTotals {
+  const z = emptyZones();
+  for (const s of shots) {
+    const zone = FINE_TO_ZONE[(s.zone ?? zoneOf(Number(s.x), Number(s.y))) as FineZone] ?? (s.points === 3 ? "three" : "mid");
+    z[zone].a++; if (s.made) z[zone].m++;
+  }
+  return z;
+}
+
+/** Made-attempted by fine zone (rim, paint, midrange, corner 3, wing 3, top 3). */
+export function fineZonesOfShots(shots: LocShot[]) {
+  const out: Record<FineZone, MA> = { rim: { m: 0, a: 0 }, paint: { m: 0, a: 0 }, midrange: { m: 0, a: 0 }, corner3: { m: 0, a: 0 }, wing3: { m: 0, a: 0 }, top3: { m: 0, a: 0 } };
+  for (const s of shots) {
+    const f = (s.zone ?? zoneOf(Number(s.x), Number(s.y))) as FineZone;
+    if (!out[f]) continue;
+    out[f].a++; if (s.made) out[f].m++;
+  }
+  return out;
+}
+
+export const FINE_LABEL: Record<FineZone, string> = {
+  rim: "At the rim", paint: "Paint", midrange: "Midrange", corner3: "Corner 3", wing3: "Wing 3", top3: "Top 3",
+};

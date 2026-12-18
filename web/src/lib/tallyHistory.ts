@@ -1,0 +1,109 @@
+import { COURT, FINE_TO_ZONE, zoneOf, type FineZone, type Zone } from "./shots";
+
+/*
+ * Tiger Tally app history export ("tiger-history-<time>.json", format "tiger-tally-history").
+ * Each game holds every tracked event; field goal attempts carry the spot the manager tapped
+ * on the app's court (an SVG 500 x 420, 10 units per foot, rim center at 250, 52.5, basket at
+ * the top). We turn those into court feet from the rim center, the app's coordinate system.
+ */
+
+const APP_RIM = { x: 250, y: 52.5 };
+const APP_PER_FT = 10;
+
+const SHOT_TYPES: Record<string, { zone: Zone; made: boolean }> = {
+  rimMake: { zone: "rim", made: true }, rimMiss: { zone: "rim", made: false },
+  midMake: { zone: "mid", made: true }, midMiss: { zone: "mid", made: false },
+  threeMake: { zone: "three", made: true }, threeMiss: { zone: "three", made: false },
+};
+
+export type TallyShot = {
+  source_id: string; side: "us" | "opp"; jersey: string | null; player_name: string | null;
+  made: boolean; points: 2 | 3; x: number; y: number; zone: FineZone; period: number | null; clock_s: number | null;
+};
+
+export type TallyHistoryGame = {
+  id: string; date: string; opponent: string; ourTeam: string; venue: string | null;
+  /** Neither team is ours (a scouting game the manager tracked). */
+  scouting: boolean;
+  shots: TallyShot[];
+  /** Field goal attempts the manager logged without tapping a spot. */
+  unlocated: { us: number; opp: number };
+  totals: Record<"us" | "opp", { fgm: number; fga: number; fg3m: number; fg3a: number }>;
+};
+
+type RawEvent = {
+  id: string; type: string; team: number; player: string | null; playerLabel?: string;
+  half?: number; remainingMs?: number; location?: { x: number; y: number } | null;
+};
+type RawGame = {
+  id: string; teams: { name: string; players: { id: string; number: string; name?: string }[] }[];
+  events: RawEvent[]; team?: number; match?: { date?: string; ownTeam?: number; venue?: string; season?: string };
+};
+
+export function isTallyHistory(json: unknown): boolean {
+  return !!json && typeof json === "object" && (json as { format?: string }).format === "tiger-tally-history"
+    && Array.isArray((json as { games?: unknown }).games);
+}
+
+/**
+ * The fine zone for a tapped spot, kept consistent with the button the manager pressed
+ * (a "3PT" tap just inside the arc is still a three, a "rim/paint" tap a step outside the
+ * lane is still a rim/paint shot). The spot itself is kept exactly as tapped.
+ */
+export function fineZoneFor(zone: Zone, x: number, y: number): FineZone {
+  const spot = zoneOf(x, y);
+  if (FINE_TO_ZONE[spot] === zone) return spot;
+  if (zone === "three") {
+    if (y <= 3) return "corner3";
+    return Math.abs((Math.atan2(x, y) * 180) / Math.PI) < 22.5 ? "top3" : "wing3";
+  }
+  if (zone === "rim") return Math.hypot(x, y) <= 4 ? "rim" : "paint";
+  return "midrange";
+}
+
+const round1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Our team is "Tigers" (or the name given); the file also names it in match.ownTeam. */
+export function parseTallyHistory(json: unknown, ourNames: string[] = ["tigers", "mercedes"]): TallyHistoryGame[] {
+  if (!isTallyHistory(json)) throw new Error("Not a Tiger Tally history file.");
+  const ours = ourNames.map((n) => n.toLowerCase()).filter(Boolean);
+  const isOurs = (name: string) => ours.some((n) => name.toLowerCase().includes(n));
+  const out: TallyHistoryGame[] = [];
+  for (const g of (json as { games: RawGame[] }).games) {
+    if (!g?.teams || g.teams.length < 2 || !Array.isArray(g.events)) continue;
+    const names = g.teams.map((t) => t.name ?? "");
+    let us = names.findIndex(isOurs);
+    const scouting = us < 0;
+    if (us < 0) us = g.match?.ownTeam ?? g.team ?? 0;
+    const opp = us === 0 ? 1 : 0;
+    const roster = g.teams.map((t) => new Map((t.players ?? []).map((p) => [p.id, p])));
+    const game: TallyHistoryGame = {
+      id: g.id, date: g.match?.date ?? "", opponent: names[opp], ourTeam: names[us], venue: g.match?.venue ?? null,
+      scouting, shots: [], unlocated: { us: 0, opp: 0 },
+      totals: { us: { fgm: 0, fga: 0, fg3m: 0, fg3a: 0 }, opp: { fgm: 0, fga: 0, fg3m: 0, fg3a: 0 } },
+    };
+    for (const e of g.events) {
+      const t = SHOT_TYPES[e.type];
+      if (!t || (e.team !== 0 && e.team !== 1)) continue;
+      const side = e.team === us ? "us" : "opp";
+      const tot = game.totals[side];
+      tot.fga++; if (t.made) tot.fgm++;
+      if (t.zone === "three") { tot.fg3a++; if (t.made) tot.fg3m++; }
+      const loc = e.location;
+      if (!loc || !Number.isFinite(loc.x) || !Number.isFinite(loc.y)) { game.unlocated[side]++; continue; }
+      const x = round1((loc.x - APP_RIM.x) / APP_PER_FT);
+      const y = round1((loc.y - APP_RIM.y) / APP_PER_FT);
+      const p = e.player ? roster[e.team].get(e.player) : undefined;
+      game.shots.push({
+        source_id: e.id, side, jersey: p?.number ?? e.player ?? null, player_name: p?.name ?? null,
+        made: t.made, points: t.zone === "three" ? 3 : 2,
+        x: Math.max(-COURT.halfWidth, Math.min(COURT.halfWidth, x)),
+        y: Math.max(COURT.baselineY, Math.min(COURT.halfCourtY, y)),
+        zone: fineZoneFor(t.zone, x, y), period: e.half ?? null,
+        clock_s: e.remainingMs != null ? Math.round(e.remainingMs / 1000) : null,
+      });
+    }
+    out.push(game);
+  }
+  return out;
+}

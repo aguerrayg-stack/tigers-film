@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { COURT, ZONES, ZONE_LABEL, fmtPct, pct, type FilmShot, type MA, type Zone, type ZoneTotals } from "@/lib/shots";
+import { COURT, FINE_LABEL, ZONES, ZONE_LABEL, fineZonesOfShots, fmtPct, pct, type FilmShot, type FineZone, type LocShot, type MA, type Zone, type ZoneTotals } from "@/lib/shots";
 
 /*
  * Half-court shot chart. Zones are shaded by FG% (one blue ramp, brighter = better) and
@@ -35,17 +35,21 @@ const REGION: Record<Zone, string> = {
   rim: PAINT,
 };
 // Where each zone's label sits (court feet).
-const LABEL_AT: Record<Zone, [number, number]> = { rim: [0, 6.6], mid: [-12.6, 5.4], three: [0, 27] };
+const LABEL_AT: Record<Zone, [number, number]> = { rim: [0, 10.4], mid: [-12.6, 5.4], three: [0, 27] };
 
-export default function ShotChart({ zones, shots = [], unknown2a = 0, title, onPlace, placing, selected, onSelect }: {
+export default function ShotChart({ zones, shots = [], attempts = [], unknown2a = 0, title, onPlace, placing, selected, onSelect }: {
   zones: ZoneTotals; shots?: FilmShot[]; unknown2a?: number; title?: string;
+  /** Every attempt with its spot (made and missed), e.g. from the Tiger Tally app. */
+  attempts?: LocShot[];
   /** Coach is placing a shot: a click on the court reports its spot in court feet. */
   onPlace?: (x: number, y: number) => void; placing?: boolean;
   selected?: string | null; onSelect?: (id: string) => void;
 }) {
   const svg = useRef<SVGSVGElement>(null);
-  const [hover, setHover] = useState<{ zone?: Zone; shot?: FilmShot } | null>(null);
+  const [hover, setHover] = useState<{ zone?: Zone; shot?: FilmShot; att?: LocShot } | null>(null);
   const placed = shots.filter((s) => s.x != null && s.y != null);
+  // A season of shots (hundreds) gets smaller marks so the zones still read.
+  const dense = attempts.length > 300 ? 0.55 : attempts.length > 120 ? 0.75 : 1;
 
   function click(e: React.MouseEvent<SVGSVGElement>) {
     if (!placing || !onPlace || !svg.current) return;
@@ -57,7 +61,8 @@ export default function ShotChart({ zones, shots = [], unknown2a = 0, title, onP
     if (Math.abs(x) <= COURT.halfWidth && y >= COURT.baselineY && y <= COURT.halfCourtY) onPlace(x, y);
   }
 
-  const tip = hover?.shot
+  const attTip = (a: LocShot) => `${a.jersey ? `#${a.jersey} ${a.player_name ?? ""}`.trim() : "Team"} · ${a.made ? "made" : "missed"} ${a.points} · ${a.zone ? FINE_LABEL[a.zone] : ""}${a.period ? ` · Q${a.period}` : ""}${a.clock_s != null ? ` ${Math.floor(a.clock_s / 60)}:${String(a.clock_s % 60).padStart(2, "0")}` : ""}`;
+  const tip = hover?.att ? attTip(hover.att) : hover?.shot
     ? `${hover.shot.label} · ${hover.shot.points}-pointer${hover.shot.period ? ` · Q${hover.shot.period}` : ""}`
     : hover?.zone
       ? `${ZONE_LABEL[hover.zone]}: ${zones[hover.zone].m}-${zones[hover.zone].a} (${fmtPct(zones[hover.zone])})`
@@ -90,19 +95,21 @@ export default function ShotChart({ zones, shots = [], unknown2a = 0, title, onP
             <circle cx={sx(0)} cy={sy(0)} r={COURT.rimR} stroke="#f5a524" strokeWidth={0.22} />
             <path d={`M${sx(-6)} ${H} A6 6 0 0 1 ${sx(6)} ${H}`} />
           </g>
-          {/* Zone labels */}
-          <g pointerEvents="none" textAnchor="middle" fontFamily="var(--font-geist-mono)">
-            {ZONES.map((z) => {
-              const [x, y] = LABEL_AT[z];
-              const b = band(zones[z]);
-              return (
-                <g key={z}>
-                  <text x={sx(x)} y={sy(y)} fontSize={2.3} fontWeight={700} fill={b.ink}>{zones[z].m}-{zones[z].a}</text>
-                  <text x={sx(x)} y={sy(y) + 2.4} fontSize={1.7} fill={b.ink}>{fmtPct(zones[z])}</text>
-                </g>
-              );
-            })}
-          </g>
+          {/* Every located attempt: misses as an x, makes as a dot on top */}
+          {attempts.filter((a) => !a.made).map((a) => {
+            const cx = sx(Number(a.x)), cy = sy(Number(a.y)), d = 0.55 * dense;
+            return (
+              <g key={a.id} onMouseEnter={() => setHover({ att: a })}>
+                <path d={`M${cx - d} ${cy - d}L${cx + d} ${cy + d}M${cx + d} ${cy - d}L${cx - d} ${cy + d}`} stroke="#0b1220" strokeWidth={0.5} strokeLinecap="round" />
+                <path d={`M${cx - d} ${cy - d}L${cx + d} ${cy + d}M${cx + d} ${cy - d}L${cx - d} ${cy + d}`} stroke="#e8edf5" strokeWidth={0.25} strokeLinecap="round" />
+                <circle cx={cx} cy={cy} r={1} fill="transparent" />
+              </g>
+            );
+          })}
+          {attempts.filter((a) => a.made).map((a) => (
+            <circle key={a.id} cx={sx(Number(a.x))} cy={sy(Number(a.y))} r={0.6 * dense} fill="#f5a524" stroke="#0b1220" strokeWidth={0.2}
+              onMouseEnter={() => setHover({ att: a })} />
+          ))}
           {/* Placed made baskets */}
           {placed.map((s) => (
             <circle key={s.id} cx={sx(s.x!)} cy={sy(s.y!)} r={selected === s.id ? 1.15 : 0.85}
@@ -110,6 +117,19 @@ export default function ShotChart({ zones, shots = [], unknown2a = 0, title, onP
               onMouseEnter={() => setHover({ shot: s })}
               onClick={(e) => { if (!placing) { e.stopPropagation(); onSelect?.(s.id); } }} />
           ))}
+          {/* Zone labels */}
+          <g pointerEvents="none" textAnchor="middle" fontFamily="var(--font-geist-mono)" strokeWidth={0.6} strokeLinejoin="round" paintOrder="stroke">
+            {ZONES.map((z) => {
+              const [x, y] = LABEL_AT[z];
+              const b = band(zones[z]);
+              return (
+                <g key={z} stroke={b.fill}>
+                  <text x={sx(x)} y={sy(y)} fontSize={2.3} fontWeight={700} fill={b.ink}>{zones[z].m}-{zones[z].a}</text>
+                  <text x={sx(x)} y={sy(y) + 2.4} fontSize={1.7} fill={b.ink}>{fmtPct(zones[z])}</text>
+                </g>
+              );
+            })}
+          </g>
         </svg>
         {tip && (
           <div className="pointer-events-none absolute left-2 top-2 rounded-md border border-line bg-background/95 px-2 py-1 text-xs">{tip}</div>
@@ -122,6 +142,12 @@ export default function ShotChart({ zones, shots = [], unknown2a = 0, title, onP
             <span className="inline-block h-3 w-4 rounded-sm" style={{ background: b.fill }} />{b.label}
           </span>
         ))}
+        {attempts.length > 0 && (
+          <>
+            <span className="inline-flex items-center gap-1"><span className="inline-block h-2.5 w-2.5 rounded-full border border-background bg-accent" />Made</span>
+            <span className="inline-flex items-center gap-1"><span className="font-mono leading-none">×</span>Missed</span>
+          </>
+        )}
         {placed.length > 0 && (
           <span className="inline-flex items-center gap-1">
             <span className="inline-block h-3 w-3 rounded-full border border-background bg-accent" />Made basket (placed on film)
@@ -129,6 +155,7 @@ export default function ShotChart({ zones, shots = [], unknown2a = 0, title, onP
         )}
       </div>
       <ZoneTable zones={zones} unknown2a={unknown2a} />
+      {attempts.length > 0 && <FineZoneTable attempts={attempts} />}
     </figure>
   );
 }
@@ -159,6 +186,37 @@ export function ZoneTable({ zones, unknown2a = 0 }: { zones: ZoneTotals; unknown
             <td /><td className="text-right">{Math.round((unknown2a / att) * 100)}%</td><td />
           </tr>
         )}
+      </tbody>
+    </table>
+  );
+}
+
+const FINE_ORDER: FineZone[] = ["rim", "paint", "midrange", "corner3", "wing3", "top3"];
+
+/** Finer split from located shots, plus left and right side. */
+export function FineZoneTable({ attempts }: { attempts: LocShot[] }) {
+  const f = fineZonesOfShots(attempts);
+  const side = (pred: (a: LocShot) => boolean) => {
+    const xs = attempts.filter(pred);
+    return { m: xs.filter((a) => a.made).length, a: xs.length };
+  };
+  const left = side((a) => Number(a.x) < -1), right = side((a) => Number(a.x) > 1);
+  return (
+    <table className="w-full text-sm">
+      <thead className="text-left text-xs text-white/60">
+        <tr><th className="py-1">Spot ({attempts.length} located shots)</th><th className="text-right">FG</th><th className="text-right">FG%</th></tr>
+      </thead>
+      <tbody className="font-mono">
+        {FINE_ORDER.filter((z) => f[z].a).map((z) => (
+          <tr key={z} className="border-t border-line">
+            <td className="py-1 font-sans">{FINE_LABEL[z]}</td><td className="text-right">{f[z].m}-{f[z].a}</td><td className="text-right">{fmtPct(f[z])}</td>
+          </tr>
+        ))}
+        <tr className="border-t border-line text-white/70">
+          <td className="py-1 font-sans">Left side · right side (as drawn)</td>
+          <td className="text-right">{left.m}-{left.a} · {right.m}-{right.a}</td>
+          <td className="text-right">{fmtPct(left)} · {fmtPct(right)}</td>
+        </tr>
       </tbody>
     </table>
   );

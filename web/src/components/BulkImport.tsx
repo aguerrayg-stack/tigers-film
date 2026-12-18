@@ -8,6 +8,8 @@ import { seasonFor } from "@/lib/season";
 import { FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCsv, sideTotals, toStatRows, type ParsedRow, type StatField, type TallyReport } from "@/lib/tally";
 import { dateFromFileName, gameFromMeta, saveBoxScore, saveHudlZones } from "@/lib/importTally";
 import { readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
+import { isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
+import { saveTallyShots } from "@/lib/importShots";
 
 const OUR_NAMES = ["mercedes", "tigers"];
 
@@ -20,7 +22,7 @@ export type ExistingGame = { id: string; team_id: string; season: string; game_d
 type Teams = "both" | "us" | "opp";
 
 type Item = {
-  key: string; file: File; kind: "box" | "shots"; shots: HudlShotDoc | null; report: TallyReport | null; rawRows: Record<string, string>[]; headers: string[];
+  key: string; file: File; kind: "box" | "shots" | "locs"; shots: HudlShotDoc | null; locs: TallyHistoryGame | null; report: TallyReport | null; rawRows: Record<string, string>[]; headers: string[];
   map: Partial<Record<StatField, string>>; sideCol: string; teams: Teams; rows: ParsedRow[];
   date: string; opponent: string; location: string; gameId: string | "new";
   status: "ready" | "saving" | "done" | "error" | "skip"; note: string;
@@ -38,6 +40,9 @@ const sameTeam = (a: string, b: string) => {
   const x = n(a), y = n(b);
   if (!x || !y) return false;
   if (x === y) return true;
+  // "Brownsville Jubilee" and "Jubilee-Brownsville": the same words in another order.
+  const words = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").split(/[^a-z]+/).filter(Boolean).sort().join(" ");
+  if (words(a) && words(a) === words(b)) return true;
   // "McAllen" matches "McAllen High", but a short code like "MCA" (Macedonia) must not match "McAllen".
   const [short, long] = x.length < y.length ? [x, y] : [y, x];
   return short.length >= 5 && long.startsWith(short);
@@ -50,14 +55,14 @@ function fromFileName(name: string) {
 }
 
 /** Pick the game a file belongs to: same date, and the same opponent when two games share a date. */
-function matchGame(games: ExistingGame[], date: string, opponent: string) {
+function matchGame(games: ExistingGame[], date: string, opponent: string, strict = false) {
   if (!date) {
     // Hudl files have no date: use the opponent when only one game was against them.
     const vs = games.filter((g) => sameTeam(g.opponent, opponent));
     return vs.length === 1 ? vs[0] : undefined;
   }
   const onDay = games.filter((g) => g.game_date === date);
-  return onDay.find((g) => sameTeam(g.opponent, opponent)) ?? (onDay.length === 1 ? onDay[0] : undefined);
+  return onDay.find((g) => sameTeam(g.opponent, opponent)) ?? (onDay.length === 1 && !strict ? onDay[0] : undefined);
 }
 
 /**
@@ -93,9 +98,29 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
   async function add(files: FileList) {
     const next: Item[] = [];
     for (const file of Array.from(files)) {
-      const base = { key: `${file.name}-${file.size}-${file.lastModified}`, file, kind: "box" as const, shots: null, rawRows: [], headers: [], map: {}, sideCol: "", teams: "both" as Teams, rows: [], report: null,
+      const base = { key: `${file.name}-${file.size}-${file.lastModified}`, file, kind: "box" as const, shots: null, locs: null, rawRows: [], headers: [], map: {}, sideCol: "", teams: "both" as Teams, rows: [], report: null,
         date: "", opponent: "", location: "home", gameId: "new" as const };
       try {
+        if (/\.json$/i.test(file.name) || file.type === "application/json") {
+          const json = JSON.parse(await file.text());
+          if (!isTallyHistory(json)) throw new Error("not a Tiger Tally history export");
+          const hist = parseTallyHistory(json, OUR_NAMES);
+          if (!hist.length) throw new Error("no games in this Tiger Tally history");
+          for (const g of hist) {
+            const key = `tally-history:${g.id}`;
+            const label = `Tiger Tally shot spots · ${g.ourTeam} vs ${g.opponent}`;
+            if (g.scouting) { next.push({ ...base, key, kind: "locs", locs: g, date: g.date, opponent: g.opponent, teams: "both", status: "skip", note: `${label} · scouting game, not imported` }); continue; }
+            // Two games on one day (tournaments): only a matching opponent name counts.
+            const sameDay = hist.filter((o) => !o.scouting && o.date === g.date).length > 1;
+            const hit = matchGame(games, g.date, g.opponent, sameDay);
+            const t = g.totals;
+            const unloc = g.unlocated.us + g.unlocated.opp;
+            next.push({ ...base, key, kind: "locs", locs: g, teams: "both", date: g.date, opponent: hit?.opponent ?? g.opponent,
+              location: g.venue === "away" ? "away" : g.venue === "neutral" ? "neutral" : "home", gameId: hit?.id ?? "new", status: "ready",
+              note: `${label} · ${g.shots.length} spots · FG ${t.us.fgm}-${t.us.fga} / ${t.opp.fgm}-${t.opp.fga}${unloc ? ` · ${unloc} shots with no spot` : ""}` });
+          }
+          continue;
+        }
         if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
           const doc = await readHudlShotPdf(file);
           const charts = doc.charts.filter((c) => c.cells.length);
@@ -195,7 +220,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
     setBusy(true);
     const supabase = createClient();
     // Box scores first, so shot charts find the lines they go on.
-    const order = [...items].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "box" ? -1 : 1));
+    const order = [...items].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "box" ? -1 : b.kind === "box" ? 1 : 0));
     for (const it of order) {
       if (it.status !== "ready") continue;
       if ((!it.date && it.gameId === "new") || !it.opponent) { update(it.key, { status: "error", note: "Needs a date and an opponent." }); continue; }
@@ -208,6 +233,20 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           const { matched, unmatched } = await saveHudlZones(supabase, game.id, it.teams === "opp" ? "opp" : "us", it.shots!);
           update(it.key, { status: "done", gameId: game.id,
             note: `Zones on ${matched} line${matched === 1 ? "" : "s"}${unmatched.length ? ` · not matched: ${unmatched.join(", ")}` : ""}` });
+          continue;
+        }
+        if (!game && it.kind === "locs") {
+          // A game only the Tally app tracked: create it so its shots have a home.
+          const { data, error } = await supabase.from("games").insert({
+            team_id: teamId, season: seasonFor(it.date), game_date: it.date, opponent: it.opponent, location: it.location, kind: "game",
+          }).select("id, team_id, season, game_date, opponent, our_score").single();
+          if (error) throw error;
+          game = { ...data, has_tally: false };
+          games.push(game);
+        }
+        if (it.kind === "locs") {
+          const n = await saveTallyShots(supabase, game!.id, it.locs!.shots);
+          update(it.key, { status: "done", gameId: game!.id, note: `${n} shot spots saved` });
           continue;
         }
         if (!game) {
@@ -236,7 +275,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
 
   return (
     <section className="card space-y-4">
-      <input type="file" multiple accept=".csv,.pdf,text/csv,application/pdf"
+      <input type="file" multiple accept=".csv,.pdf,.json,text/csv,application/pdf,application/json"
         className="block text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-white"
         onChange={(e) => e.target.files?.length && add(e.target.files)} />
       {items.length > 0 && (
@@ -259,18 +298,18 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
                     <td className="pr-2"><input className="input w-40 py-1" value={it.opponent} disabled={!editable}
                       onChange={(e) => update(it.key, { opponent: e.target.value })} /></td>
                     <td className="pr-2">
-                      <select className="input w-40 py-1" value={it.teams} disabled={!editable}
+                      <select className="input w-40 py-1" value={it.teams} disabled={!editable || it.kind === "locs"}
                         onChange={(e) => update(it.key, { teams: e.target.value as Teams })}>
-                        {it.kind === "box" && <option value="both">Both teams</option>}
+                        {it.kind !== "shots" && <option value="both">Both teams</option>}
                         <option value="us">Tigers only</option>
                         <option value="opp">Opponent only</option>
                       </select>
                     </td>
                     <td className="pr-2 text-xs">
-                      {g ? <Link href={`/games/${g.id}`} className="hover:text-accent">Existing game{g.has_tally ? (it.teams === "both" ? " (box score will be replaced)" : ` (${it.teams === "us" ? "Tigers" : "opponent"} lines will be replaced)`) : ""}</Link>
+                      {g ? <Link href={`/games/${g.id}`} className="hover:text-accent">Existing game{it.kind === "locs" ? "" : g.has_tally ? (it.teams === "both" ? " (box score will be replaced)" : ` (${it.teams === "us" ? "Tigers" : "opponent"} lines will be replaced)`) : ""}</Link>
                         : <span className="text-accent">New game</span>}
                     </td>
-                    <td className="pr-2 text-right font-mono">{it.kind === "shots" ? <span className="font-sans text-xs text-white/60">shot chart</span> : it.rows.length ? `${t.us}-${t.opp}` : ""}</td>
+                    <td className="pr-2 text-right font-mono">{it.kind === "locs" ? <span className="font-sans text-xs text-white/60">shot spots</span> : it.kind === "shots" ? <span className="font-sans text-xs text-white/60">shot chart</span> : it.rows.length ? `${t.us}-${t.opp}` : ""}</td>
                     <td className="pr-2 text-xs">
                       {it.status === "done" ? <span className="text-emerald-300">✓ Imported</span>
                         : it.status === "saving" ? "Saving…" : it.status === "error" ? <span className="text-amber-300">Needs a look</span>

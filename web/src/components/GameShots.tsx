@@ -5,19 +5,19 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { scorerKey } from "@/lib/scorers";
 import { fmtTime } from "@/lib/season";
-import { filmShots, teamZones, zoneOf, zonesOfLine, type FilmShot } from "@/lib/shots";
+import { filmShots, teamZones, zoneOf, zonesOfLine, zonesOfShots, type FilmShot, type LocShot } from "@/lib/shots";
 import type { ClipEvent, Game, StatLine } from "@/lib/types";
 import ShotChart from "./ShotChart";
 import ClipPlayer from "./ClipPlayer";
 
-type Who = { key: string; side: "us" | "opp"; label: string; line?: StatLine };
+type Who = { key: string; side: "us" | "opp"; label: string; line?: StatLine; jersey?: string | null };
 
 /**
  * One game's shot charts: each team and each player, from the Tally's zone numbers and
  * the made baskets confirmed on film. The coach can watch a make and tap where it was shot.
  */
-export default function GameShots({ game, stats, events, ourName, isCoach }: {
-  game: Game; stats: StatLine[]; events: ClipEvent[]; ourName: string; isCoach: boolean;
+export default function GameShots({ game, stats, events, located = [], ourName, isCoach }: {
+  game: Game; stats: StatLine[]; events: ClipEvent[]; located?: LocShot[]; ourName: string; isCoach: boolean;
 }) {
   const router = useRouter();
   const [who, setWho] = useState("team:us");
@@ -31,15 +31,24 @@ export default function GameShots({ game, stats, events, ourName, isCoach }: {
     const list: Who[] = [{ key: "team:us", side: "us", label: ourName }, { key: "team:opp", side: "opp", label: game.opponent }];
     for (const l of stats) {
       if (l.is_team_total || !l.jersey_number || !(l.fga ?? 0)) continue;
-      list.push({ key: scorerKey(l), side: l.side, label: `#${l.jersey_number} ${l.name ?? ""}`.trim(), line: l });
+      list.push({ key: scorerKey(l), side: l.side, label: `#${l.jersey_number} ${l.name ?? ""}`.trim(), line: l, jersey: l.jersey_number });
     }
-    return list;
-  }, [stats, ourName, game.opponent]);
+    // Players who only show up in the located shots (no box score line for them).
+    for (const s of located) {
+      if (!s.jersey || list.some((p) => p.side === s.side && p.jersey === s.jersey)) continue;
+      list.push({ key: `${s.side}:${s.jersey}:${(s.player_name ?? "").toLowerCase()}`, side: s.side, label: `#${s.jersey} ${s.player_name ?? ""}`.trim(), jersey: s.jersey });
+    }
+    const num = (p: Who) => (p.key.startsWith("team:") ? -1 : Number(p.jersey) || 0);
+    return list.sort((a, b) => num(a) - num(b));
+  }, [stats, located, ourName, game.opponent]);
   const current = people.find((p) => p.key === who) ?? people[0];
 
   const isTeam = current.key.startsWith("team:");
   const sideLines = stats.filter((l) => l.side === current.side);
-  const { zones, unknown2a } = isTeam
+  const spots = located.filter((s) => s.side === current.side && (isTeam || s.jersey === current.jersey));
+  const { zones, unknown2a } = spots.length
+    ? { zones: zonesOfShots(spots), unknown2a: 0 }
+    : isTeam
     ? teamZones(sideLines)
     : (() => { const z = zonesOfLine(current.line!); return { zones: z, unknown2a: z.known ? 0 : Math.max(0, (current.line!.fga ?? 0) - (current.line!.fg3a ?? 0) - z.rim.a - z.mid.a) }; })();
   const mine = shots.filter((s) => (isTeam ? s.side === current.side : s.scorer_key === current.key));
@@ -83,7 +92,7 @@ export default function GameShots({ game, stats, events, ourName, isCoach }: {
     </button>
   );
 
-  if (!stats.length) {
+  if (!stats.length && !located.length) {
     return <section className="card"><p className="muted">Import this game&apos;s Tiger Tally file first. The shot chart is built from its rim, mid and 3-point numbers.</p></section>;
   }
 
@@ -97,10 +106,16 @@ export default function GameShots({ game, stats, events, ourName, isCoach }: {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section className="card">
           <ShotChart title={`${current.label} · ${game.location === "away" ? "@" : "vs"} ${game.opponent}`} zones={zones}
-            unknown2a={unknown2a} shots={mine} placing={placing} onPlace={place} selected={sel} onSelect={setSel} />
+            unknown2a={unknown2a} shots={mine} attempts={spots} placing={placing} onPlace={place} selected={sel} onSelect={setSel} />
         </section>
 
         <section className="card space-y-3">
+          {spots.length > 0 && (
+            <p className="text-sm text-white/70">
+              Every dot and × is a shot the manager placed in the Tiger Tally app ({spots.length} shots, {spots.filter((s) => s.made).length} made).
+              Zones are counted from those spots{current.line ? "; the box score above it is unchanged" : ""}.
+            </p>
+          )}
           <div>
             <h2 className="font-semibold">Made baskets on film</h2>
             <p className="muted">
