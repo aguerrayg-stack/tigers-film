@@ -54,15 +54,19 @@ function fromFileName(name: string) {
   return m ? { opponent: m[1].trim(), date: m[2] } : null;
 }
 
-/** Pick the game a file belongs to: same date, and the same opponent when two games share a date. */
-function matchGame(games: ExistingGame[], date: string, opponent: string, strict = false) {
+/**
+ * Pick the game a file belongs to: same date and same opponent. A different name on the same
+ * date is NOT matched automatically (it could be the other game of a tournament day, and its
+ * box score would be replaced); the row offers it in the Game list instead.
+ */
+function matchGame(games: ExistingGame[], date: string, opponent: string) {
   if (!date) {
     // Hudl files have no date: use the opponent when only one game was against them.
     const vs = games.filter((g) => sameTeam(g.opponent, opponent));
     return vs.length === 1 ? vs[0] : undefined;
   }
   const onDay = games.filter((g) => g.game_date === date);
-  return onDay.find((g) => sameTeam(g.opponent, opponent)) ?? (onDay.length === 1 && !strict ? onDay[0] : undefined);
+  return onDay.find((g) => sameTeam(g.opponent, opponent)) ?? (!opponent.trim() && onDay.length === 1 ? onDay[0] : undefined);
 }
 
 /**
@@ -110,9 +114,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
             const key = `tally-history:${g.id}`;
             const label = `Tiger Tally shot spots · ${g.ourTeam} vs ${g.opponent}`;
             if (g.scouting) { next.push({ ...base, key, kind: "locs", locs: g, date: g.date, opponent: g.opponent, teams: "both", status: "skip", note: `${label} · scouting game, not imported` }); continue; }
-            // Two games on one day (tournaments): only a matching opponent name counts.
-            const sameDay = hist.filter((o) => !o.scouting && o.date === g.date).length > 1;
-            const hit = matchGame(games, g.date, g.opponent, sameDay);
+            const hit = matchGame(games, g.date, g.opponent);
             const t = g.totals;
             const unloc = g.unlocated.us + g.unlocated.opp;
             next.push({ ...base, key, kind: "locs", locs: g, teams: "both", date: g.date, opponent: hit?.opponent ?? g.opponent,
@@ -175,10 +177,11 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
     setItems((cur) => {
       const all = [...cur.filter((c) => !next.some((n) => n.key === c.key)), ...next];
       // Hudl files often carry no date; borrow it from another file for the same opponent.
+      // Only when every dated file for that opponent has the same date: teams met twice can't be guessed.
       for (const it of all) {
         if (it.date || it.status === "error") continue;
-        const twin = all.find((o) => o.date && o.opponent && sameTeam(o.opponent, it.opponent));
-        if (twin) { it.date = twin.date; it.gameId = twin.gameId; }
+        const twins = all.filter((o) => o.date && o.opponent && sameTeam(o.opponent, it.opponent));
+        if (twins.length && new Set(twins.map((t) => t.date)).size === 1) { it.date = twins[0].date; it.gameId = twins[0].gameId; }
       }
       // A one-line team total (Hudl game log or overall report) would wipe out the per-player
       // lines from an athletes file for the same game and team, so it is skipped.
@@ -272,6 +275,10 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
   }
 
   const ready = items.filter((i) => i.status === "ready").length;
+  // Existing games a row could belong to: the same date (another name for the opponent, e.g.
+  // Tally's "Cc Miller" is Hudl's "Roy Miller"), or with no date, the same opponent.
+  const candidates = (it: Item) => games.filter((x) => x.id === it.gameId
+    || (it.date ? x.game_date === it.date : !!it.opponent && sameTeam(x.opponent, it.opponent)));
 
   return (
     <section className="card space-y-4">
@@ -306,6 +313,26 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
                       </select>
                     </td>
                     <td className="pr-2 text-xs">
+                      {editable && candidates(it).length > 0 && (
+                        <select className="input mb-1 w-44 py-1" value={it.gameId} aria-label="Game"
+                          onChange={(e) => setItems((cur) => cur.map((c) => {
+                            if (c.key !== it.key) return c;
+                            const pick = games.find((x) => x.id === e.target.value);
+                            return pick ? { ...c, gameId: pick.id, opponent: pick.opponent, date: pick.game_date } : { ...c, gameId: "new" };
+                          }))}>
+                          <option value="new">New game</option>
+                          {candidates(it).map((x) => <option key={x.id} value={x.id}>{x.game_date} vs {x.opponent}</option>)}
+                        </select>
+                      )}
+                      {it.gameId === "new" && editable && candidates(it).length > 0 && (
+                        <div className="mb-1 text-amber-200">Another game {it.date ? "that day" : "with this name"}: pick it if it&apos;s the same game</div>
+                      )}
+                      {editable && it.gameId === "new" && (() => {
+                        // Files in this batch for the same day under another name would make two games.
+                        const other = items.find((o) => o !== it && o.date === it.date && o.status !== "skip" && o.status !== "error"
+                          && o.opponent && !sameTeam(o.opponent, it.opponent) && !games.some((x) => x.id === o.gameId));
+                        return other && it.date ? <div className="mb-1 text-amber-200">{other.file.name.length > 0 && `Also on ${it.date}: "${other.opponent}". Same game? Use one name for both.`}</div> : null;
+                      })()}
                       {g ? <Link href={`/games/${g.id}`} className="hover:text-accent">Existing game{it.kind === "locs" ? "" : g.has_tally ? (it.teams === "both" ? " (box score will be replaced)" : ` (${it.teams === "us" ? "Tigers" : "opponent"} lines will be replaced)`) : ""}</Link>
                         : <span className="text-accent">New game</span>}
                     </td>
