@@ -15,19 +15,23 @@ export default async function SeasonShots({ searchParams }: PageProps<"/shots">)
   const sp = await searchParams;
   await io(); // the default season depends on today's date
   const season = typeof sp.season === "string" ? sp.season : seasonFor(new Date());
-  const { seasons, lines, events, located } = await loadSeason(supabase, team.id, season);
-  const games = seasonGames(lines, located);
+  const { seasons, lines, events, located, hudl } = await loadSeason(supabase, team.id, season);
+  const games = seasonGames(lines, located, hudl);
   const ourName = team.short_name || team.name;
 
   const us = emptyZones(), opp = emptyZones();
   let usUnknown = 0, oppUnknown = 0;
-  // A side with located shots is counted from them (every attempt has a spot); otherwise from the box score.
-  const sideZones = (gl: typeof lines, gs: typeof located, side: "us" | "opp") => {
+  // A side with located shots is counted from them (every attempt has a spot), then from Hudl's
+  // zones, otherwise from the box score.
+  const sideZones = (gl: typeof lines, gs: typeof located, gh: typeof hudl, side: "us" | "opp") => {
     const spots = gs.filter((s) => s.side === side);
-    return spots.length ? { zones: zonesOfShots(spots), unknown2a: 0, located: true } : { ...teamZones(gl.filter((l) => l.side === side)), located: false };
+    if (spots.length) return { zones: zonesOfShots(spots), unknown2a: 0, located: true, hudl: false };
+    const hz = gh.filter((s) => s.side === side);
+    if (hz.length) return { zones: zonesOfShots(hz), unknown2a: 0, located: false, hudl: true };
+    return { ...teamZones(gl.filter((l) => l.side === side)), located: false, hudl: false };
   };
-  const perGame = games.map(({ game, lines: gl, shots: gs }) => ({
-    game, u: sideZones(gl, gs, "us"), o: sideZones(gl, gs, "opp"),
+  const perGame = games.map(({ game, lines: gl, shots: gs, hudl: gh }) => ({
+    game, u: sideZones(gl, gs, gh, "us"), o: sideZones(gl, gs, gh, "opp"),
   }));
   for (const { u, o } of perGame) {
     addZones(us, u.zones); addZones(opp, o.zones);
@@ -42,8 +46,10 @@ export default async function SeasonShots({ searchParams }: PageProps<"/shots">)
     players.set(jersey, p);
     return p;
   };
-  for (const { game, lines: gl, shots: gs } of games) {
-    const ourSpots = gs.filter((s) => s.side === "us");
+  for (const { game, lines: gl, shots: gs, hudl: gh } of games) {
+    // Placed spots when the game has them, else Hudl's zones for the players Hudl tagged.
+    const placedSpots = gs.filter((s) => s.side === "us");
+    const ourSpots = placedSpots.length ? placedSpots : gh.filter((s) => s.side === "us");
     for (const l of gl) {
       if (l.side !== "us" || l.is_team_total || !l.jersey_number) continue;
       const p = playerOf(l.jersey_number, l.name ?? "");
@@ -59,6 +65,7 @@ export default async function SeasonShots({ searchParams }: PageProps<"/shots">)
   const roster = [...players.values()].filter((p) => ZONES.some((z) => p.zones[z].a)).sort((a, b) => b.pts - a.pts);
   const shots = filmShots(events);
   const locatedGames = perGame.filter((g) => g.u.located).length;
+  const hudlGames = perGame.filter((g) => g.u.hudl || g.o.hudl).length;
 
   return (
     <div className="space-y-6">
@@ -72,7 +79,7 @@ export default async function SeasonShots({ searchParams }: PageProps<"/shots">)
         </form>
       </div>
       {!games.length && <p className="card muted">No Tiger Tally files imported for {season} yet. Import them on each game, or several at once on the Import page.</p>}
-      {locatedGames > 0 && <p className="muted">{locatedGames} of {games.length} games have every shot placed on the court (Tiger Tally app). Those games count zones from the spots; the rest from the box score.</p>}
+      {locatedGames > 0 && <p className="muted">{locatedGames} of {games.length} games have every shot placed on the court (Tiger Tally app). Those games count zones from the spots{hudlGames ? `; ${hudlGames} more from Hudl's shot chart zones` : ""}; the rest from the box score.</p>}
 
       {games.length > 0 && (
         <>

@@ -1,4 +1,4 @@
-import { emptyZones, FINE_TO_ZONE, type FineZone, type ZoneTotals } from "./shots";
+import { emptyZones, FINE_TO_ZONE, type FineZone, type LocShot, type ZoneTotals } from "./shots";
 import { parseHudlTitle, type HudlTitle } from "./hudl";
 
 /*
@@ -145,10 +145,90 @@ export function readHudlShotItems(pages: { width: number; items: TextItem[] }[])
       const [m, a] = r.text.split("/").map(Number);
       return { zone: zone.id, fine: zone.fine, m, a };
     });
-    const jm = /^#(\d{1,3})\s+(.*)$/.exec(b.label);
-    return { label: b.label, jersey: jm ? jm[1] : null, name: jm ? jm[2] : b.label === "Team" ? null : b.label, cells };
+    return { label: b.label, ...hudlWho(b.label), cells };
   });
   return { title, date, layout: team ? "team" : "athlete", charts, unplaced };
+}
+
+/**
+ * Jersey and name from a Hudl chart label. "#4 Joseph Carr" has both; "#0 - Rio Hondo" (a player
+ * Hudl knows only by number) has no name; "Unknown" has neither.
+ */
+export function hudlWho(label: string): { jersey: string | null; name: string | null } {
+  const jm = /^#(\d{1,3})\s*(.*)$/.exec(label.trim());
+  if (jm) return { jersey: jm[1], name: /^-\s|^-?$/.test(jm[2]) ? null : jm[2] };
+  return { jersey: null, name: label === "Team" || /^unknown$/i.test(label.trim()) ? null : label };
+}
+
+/**
+ * Hudl by-athlete shot charts read from the Hudl web report (Reports > Shot Chart, Group by
+ * Athlete), saved as JSON: { format: "hudl-shot-zones", games: [{ date, opponent, location,
+ * side: "us" | "opp", title, charts: [{ l: "#4 Joseph Carr", c: "1/2@0.580,0.196 ..." }] }] }.
+ * Each "made/attempted@x,y" is a zone label's spot as a fraction of the chart.
+ */
+export type HudlZonesGame = { date: string; opponent: string; location?: string; side: "us" | "opp"; title?: string; charts: { l: string; c: string }[] };
+
+export function isHudlZonesJson(json: unknown): json is { format: "hudl-shot-zones"; games: HudlZonesGame[] } {
+  return !!json && typeof json === "object" && (json as { format?: string }).format === "hudl-shot-zones" && Array.isArray((json as { games?: unknown }).games);
+}
+
+export function docFromHudlZones(g: HudlZonesGame): HudlShotDoc {
+  const charts: HudlChart[] = g.charts.map(({ l, c }) => ({
+    label: l, ...hudlWho(l),
+    cells: c.trim().split(/\s+/).filter(Boolean).map((t) => {
+      const m = /^(\d+)\/(\d+)@([\d.]+),([\d.]+)$/.exec(t);
+      if (!m) throw new Error(`bad Hudl zone "${t}" in ${l}`);
+      const { zone } = nearest(Number(m[3]), Number(m[4]));
+      return { zone: zone.id, fine: zone.fine, m: Number(m[1]), a: Number(m[2]) };
+    }),
+  }));
+  return { title: g.title ? parseHudlTitle(g.title) : null, date: g.date, layout: "athlete", charts, unplaced: 0 };
+}
+
+/** A spot in court feet for each Hudl zone (chart is the full 50 ft width, 50/1.5 ft deep from the baseline). */
+export function hudlZoneSpot(zoneId: string) {
+  const z = HUDL_ZONES.find((h) => h.id === zoneId);
+  if (!z) return null;
+  // Hudl's label spot sits off its zone for these three; use a spot inside the zone.
+  const fix: Record<string, [number, number]> = { corner3_left: [-23, 2], corner3_right: [23, 2], top_key: [0, 17] };
+  if (fix[zoneId]) return { x: fix[zoneId][0], y: fix[zoneId][1], fine: z.fine };
+  return { x: Math.round((z.fx - 0.5) * 50 * 10) / 10, y: Math.round((z.fy * (50 / ASPECT) - 5.25) * 10) / 10, fine: z.fine };
+}
+
+/**
+ * One row per attempt for the shots table (source "hudl"), set at its zone's spot. Hudl only
+ * knows the zone, so these rows are drawn as zone counts, never as dots.
+ */
+export function hudlShotRows(doc: HudlShotDoc, side: "us" | "opp") {
+  const rows: { side: "us" | "opp"; jersey: string | null; player_name: string | null; made: boolean; points: number; x: number; y: number; zone: FineZone; source_id: string; extra: Record<string, unknown> }[] = [];
+  doc.charts.forEach((c, ci) => {
+    for (const cell of c.cells) {
+      const spot = hudlZoneSpot(cell.zone);
+      if (!spot) continue;
+      for (let i = 0; i < cell.a; i++) {
+        rows.push({
+          side, jersey: c.jersey, player_name: c.name, made: i < cell.m, points: cell.fine.endsWith("3") ? 3 : 2,
+          x: spot.x, y: spot.y, zone: cell.fine, source_id: `${side}:${ci}:${c.label}:${cell.zone}:${i}`,
+          extra: { hudl_zone: cell.zone, approx: true, label: c.label },
+        });
+      }
+    }
+  });
+  return rows;
+}
+
+/** Hudl zones that an earlier import kept on box score lines (extra.hudl_zones), as attempt rows. */
+export function hudlShotsFromLines(gameId: string, lines: { id: string; side: "us" | "opp"; jersey_number: string | null; name: string | null; is_team_total: boolean; extra?: Record<string, unknown> | null }[]): LocShot[] {
+  const out: LocShot[] = [];
+  for (const l of lines) {
+    const cells = l.extra?.hudl_zones as HudlCell[] | undefined;
+    if (!Array.isArray(cells) || !cells.length) continue;
+    const team = l.is_team_total || l.name === "Team" || l.name === "Team total";
+    const doc: HudlShotDoc = { title: null, date: null, layout: "athlete", unplaced: 0,
+      charts: [{ label: l.name ?? "", jersey: team ? null : l.jersey_number, name: team ? null : l.name, cells }] };
+    hudlShotRows(doc, l.side).forEach((r, i) => out.push({ ...r, id: `${l.id}:${i}`, game_id: gameId, period: null, clock_s: null, source: "hudl" }));
+  }
+  return out;
 }
 
 /** Rim / mid / 3 totals from Hudl's zones. */
