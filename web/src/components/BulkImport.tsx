@@ -260,8 +260,8 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           const { count } = await supabase.from("player_game_stats").select("id", { count: "exact", head: true }).eq("game_id", game.id).eq("side", side);
           let onLines = "";
           if (count) {
-            const { matched, unmatched } = await saveHudlZones(supabase, game.id, side, it.shots!);
-            onLines = ` · zones on ${matched} box score line${matched === 1 ? "" : "s"}${unmatched.length ? ` (not matched: ${unmatched.join(", ")})` : ""}`;
+            const { matched, kept } = await saveHudlZones(supabase, game.id, side, it.shots!);
+            onLines = matched ? ` · zones on ${matched} box score line${matched === 1 ? "" : "s"}` : kept ? " · Tiger Tally box score zones kept" : "";
           }
           update(it.key, { status: "done", gameId: game.id, note: `${n} Hudl shots saved${onLines}` });
           continue;
@@ -361,7 +361,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
                           && o.opponent && !sameTeam(o.opponent, it.opponent) && !games.some((x) => x.id === o.gameId));
                         return other && it.date ? <div className="mb-1 text-amber-200">{other.file.name.length > 0 && `Also on ${it.date}: "${other.opponent}". Same game? Use one name for both.`}</div> : null;
                       })()}
-                      {g ? <Link href={`/games/${g.id}`} className="hover:text-accent">Existing game{it.kind === "locs" ? "" : g.has_tally ? (it.teams === "both" ? " (box score will be replaced)" : ` (${it.teams === "us" ? "Tigers" : "opponent"} lines will be replaced)`) : ""}</Link>
+                      {g ? <Link href={`/games/${g.id}`} className="hover:text-accent">Existing game{it.kind !== "box" ? "" : g.has_tally ? (it.teams === "both" ? " (box score will be replaced)" : ` (${it.teams === "us" ? "Tigers" : "opponent"} lines will be replaced)`) : ""}</Link>
                         : <span className="text-accent">New game</span>}
                     </td>
                     <td className="pr-2 text-right font-mono">{it.kind === "locs" ? <span className="font-sans text-xs text-white/60">shot spots</span> : it.kind === "shots" ? <span className="font-sans text-xs text-white/60">shot chart</span> : it.rows.length ? `${t.us}-${t.opp}` : ""}</td>
