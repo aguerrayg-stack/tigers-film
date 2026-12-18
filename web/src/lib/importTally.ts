@@ -10,6 +10,8 @@ import type { Game } from "./types";
 export async function saveBoxScore(supabase: SupabaseClient, game: Pick<Game, "id" | "team_id" | "season" | "our_score" | "opponent">, opts: {
   file: File; rows: ParsedRow[]; report: TallyReport | null; rawRows?: Record<string, string>[];
   map: Partial<Record<StatField, string>>; sideCol?: string; source?: string;
+  /** The file has only one team's stats: replace just that side's lines. */
+  onlySide?: "us" | "opp";
 }) {
   const { file, rows: preview, report, map } = opts;
   const path = `${game.team_id}/${game.id}/${Date.now()}-${file.name.replace(/[^\w.\-]/g, "_")}`;
@@ -17,7 +19,7 @@ export async function saveBoxScore(supabase: SupabaseClient, game: Pick<Game, "i
   const storage_path = up.error ? null : path;
   const { data: imp, error } = await supabase.from("tally_imports").insert({
     game_id: game.id, file_name: file.name, storage_path, kind: "box_csv",
-    row_count: preview.length, column_map: { ...map, side: opts.sideCol || null, source: opts.source ?? "tally" },
+    row_count: preview.length, column_map: { ...map, side: opts.sideCol || null, only_side: opts.onlySide ?? null, source: opts.source ?? "tally" },
     raw: report ?? { rows: opts.rawRows ?? [] },
   }).select("id").single();
   if (error) throw error;
@@ -26,8 +28,10 @@ export async function saveBoxScore(supabase: SupabaseClient, game: Pick<Game, "i
     .eq("team_id", game.team_id).eq("season", game.season).eq("is_opponent", false);
   const byJersey = new Map((roster ?? []).map((p) => [p.jersey_number, p.id]));
 
-  // The newest file replaces any earlier box score for this game.
-  const del = await supabase.from("player_game_stats").delete().eq("game_id", game.id);
+  // The newest file replaces any earlier box score for this game (or for its one side).
+  let delQ = supabase.from("player_game_stats").delete().eq("game_id", game.id);
+  if (opts.onlySide) delQ = delQ.eq("side", opts.onlySide);
+  const del = await delQ;
   if (del.error) throw del.error;
   const rows = preview.map((r) => ({
     game_id: game.id, import_id: imp.id, side: r.side, is_team_total: r.is_team_total, extra: r.extra,
@@ -38,7 +42,7 @@ export async function saveBoxScore(supabase: SupabaseClient, game: Pick<Game, "i
   if (ins.error) throw ins.error;
 
   const totals = sideTotals(preview);
-  if (game.our_score == null && totals.us) {
+  if (game.our_score == null && totals.us && opts.onlySide !== "opp") {
     await supabase.from("games").update({ our_score: totals.us, opp_score: totals.opp || null }).eq("id", game.id);
   }
   return { lines: rows.length, totals };

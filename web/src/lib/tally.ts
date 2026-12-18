@@ -15,16 +15,16 @@ export const FIELD_LABELS: Record<StatField, string> = {
 
 // Header spellings seen in Tiger Tally, Hudl and hand-made sheets. Compared after normalize().
 const ALIASES: Record<StatField, string[]> = {
-  jersey_number: ["#", "no", "num", "number", "jersey", "jerseynumber", "jersey#"],
-  name: ["player", "name", "playername", "athlete"],
+  jersey_number: ["#", "no", "num", "number", "jersey", "jerseynumber", "jersey#", "jerseyno", "uniform", "uni"],
+  name: ["player", "name", "playername", "athlete", "fullname", "players"],
   minutes: ["min", "mins", "minutes", "mp"],
-  pts: ["pts", "points", "pt"],
-  fgm: ["fgm", "fgmade", "fieldgoalsmade", "fg", "fgma", "fgm-a"],
-  fga: ["fga", "fgatt", "fieldgoalsattempted", "fieldgoalattempts"],
-  fg3m: ["3pm", "3p", "3pt", "3fg", "3fgm", "3ptm", "3pmade", "fg3m", "threesmade", "3pfgm"],
-  fg3a: ["3pa", "3fga", "3pta", "3patt", "fg3a", "threesattempted", "3pfga"],
-  ftm: ["ftm", "ft", "ftmade", "freethrowsmade"],
-  fta: ["fta", "ftatt", "freethrowsattempted"],
+  pts: ["pts", "points", "pt", "tp", "totalpoints"],
+  fgm: ["fgm", "fgmade", "fieldgoalsmade", "fg", "fgma", "fgm-a", "fieldgoals"],
+  fga: ["fga", "fgatt", "fieldgoalsattempted", "fieldgoalattempts", "fgattempts"],
+  fg3m: ["3pm", "3p", "3pt", "3fg", "3fgm", "3ptm", "3pmade", "fg3m", "threesmade", "3pfgm", "3ptfgm", "3ptmade", "3ptfg", "3pointers", "3pointfg"],
+  fg3a: ["3pa", "3fga", "3pta", "3patt", "fg3a", "threesattempted", "3pfga", "3ptfga", "3ptatt", "3ptattempts", "3pointattempts"],
+  ftm: ["ftm", "ft", "ftmade", "freethrowsmade", "freethrows"],
+  fta: ["fta", "ftatt", "freethrowsattempted", "ftattempts", "freethrowattempts"],
   oreb: ["oreb", "or", "orb", "offreb", "offensiverebounds"],
   dreb: ["dreb", "dr", "drb", "defreb", "defensiverebounds"],
   reb: ["reb", "rebs", "tr", "trb", "totreb", "rebounds", "totalrebounds"],
@@ -129,7 +129,7 @@ export function parseCsv(text: string) {
 export function toStatRows(
   rows: Record<string, string>[],
   map: Partial<Record<StatField, string>>,
-  opts: { ourNames: string[]; sideColumn?: string },
+  opts: { ourNames: string[]; sideColumn?: string; forceSide?: "us" | "opp" },
 ): ParsedRow[] {
   const ours = opts.ourNames.map((s) => s.toLowerCase());
   let side: "us" | "opp" = "us";
@@ -139,7 +139,7 @@ export function toStatRows(
       const v = (row[opts.sideColumn] ?? "").toLowerCase();
       if (v) side = ours.some((o) => v.includes(o)) || v === "us" || v === "home" ? "us" : "opp";
     }
-    let name = map.name ? (row[map.name] ?? "").trim() : "";
+    let name = map.name ? (row[map.name] ?? "").trim() : firstLast(row);
     let jersey = map.jersey_number ? (row[map.jersey_number] ?? "").replace(/^#/, "").trim() : "";
     const tagged = /^#\s*(\d{1,3})\s+(.+)$/.exec(name); // Tally writes players as "#2 Pep"
     if (tagged && !jersey) { jersey = tagged[1]; name = tagged[2].trim(); }
@@ -156,13 +156,18 @@ export function toStatRows(
     const lname = name.toLowerCase();
     const isTotal = /^(team\s*)?totals?$/.test(lname);
     const parsed: ParsedRow = {
-      side, is_team_total: isTotal, extra: {}, name: teamOnly ? "Team" : name || null, jersey_number: jersey || null,
+      side: opts.forceSide ?? side, is_team_total: isTotal, extra: {}, name: teamOnly ? "Team" : name || null, jersey_number: jersey || null,
     };
     for (const f of statCols) parsed[f] = num(row[map[f]!]);
     if (teamOnly && statCols.every((f) => !parsed[f])) continue; // empty "Team only" line
     for (const [made, att] of [["fgm", "fga"], ["fg3m", "fg3a"], ["ftm", "fta"]] as const) {
       const s = splitMadeAtt(row, map, made, att);
       if (s) { parsed[made] = s.made; parsed[att] = s.att; }
+    }
+    if (parsed.fgm == null && parsed.fga == null) {
+      // Files with 2PT and 3PT columns but no FG column (some Hudl exports).
+      const two = twoPointers(row);
+      if (two) { parsed.fgm = two.made + Number(parsed.fg3m ?? 0); parsed.fga = two.att + Number(parsed.fg3a ?? 0); }
     }
     if (parsed.reb == null && (parsed.oreb != null || parsed.dreb != null)) {
       parsed.reb = Number(parsed.oreb ?? 0) + Number(parsed.dreb ?? 0);
@@ -172,6 +177,23 @@ export function toStatRows(
     out.push(parsed);
   }
   return out;
+}
+
+/** "First Name" + "Last Name" columns when there is no single name column. */
+function firstLast(row: Record<string, string>) {
+  const get = (keys: string[]) => Object.entries(row).find(([k]) => keys.includes(normalize(k)))?.[1]?.trim() ?? "";
+  return [get(["first", "firstname", "fname"]), get(["last", "lastname", "lname", "surname"])].filter(Boolean).join(" ");
+}
+
+/** Two-point made-attempted from "2PM"/"2PA" or a "2PT" "4-9" cell. */
+function twoPointers(row: Record<string, string>) {
+  const byKey = new Map(Object.entries(row).map(([k, v]) => [normalize(k), String(v ?? "").trim()]));
+  const pick = (keys: string[]) => keys.map((k) => byKey.get(k)).find((v) => v != null && v !== "");
+  const m = pick(["2pm", "2ptm", "2fgm", "2pfgm", "2ptfgm", "2ptmade"]);
+  const a = pick(["2pa", "2pta", "2fga", "2pfga", "2ptfga", "2ptatt"]);
+  if (m != null && a != null && /^\d+$/.test(m) && /^\d+$/.test(a)) return { made: Number(m), att: Number(a) };
+  const both = /^(\d+)\s*[-/]\s*(\d+)$/.exec(pick(["2pt", "2p", "2fg", "2ptfg", "2pointers"]) ?? "");
+  return both ? { made: Number(both[1]), att: Number(both[2]) } : null;
 }
 
 /** Points per side, counting player lines only (team total rows are a cross-check). */
