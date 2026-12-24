@@ -34,6 +34,7 @@ SEG_ORDER = "abcdefg"
 # This board draws 9 without the bottom bar.
 DIGITS = {0: "abcdef", 1: "bc", 2: "abdeg", 3: "abcdg", 4: "bcfg", 5: "acdfg", 6: "acdefg", 7: "abc", 8: "abcdefg", 9: "abcfg"}
 _PATTERNS = {d: np.array([s in p for s in SEG_ORDER]) for d, p in DIGITS.items()}
+_HOOKED_SEVEN = np.array([s in "abcf" for s in SEG_ORDER])
 BLANK = -2  # digit is dark (a leading zero that isn't shown)
 
 
@@ -51,6 +52,10 @@ class Layout:
     player: tuple[tuple[int, int, int, int], ...] = ()
     # Which brightness to read: "green" suits white/yellow digits, "max" also sees pure red LEDs
     channel: str = "green"
+    # The guest score is outside the picture, so only the home team's baskets can be found
+    home_only: bool = False
+    # This board draws 7 with the upper left bar lit
+    hooked_seven: bool = False
     fps: float = 2.0
 
     @classmethod
@@ -78,6 +83,9 @@ LAYOUTS: dict[str, Layout] = {
     "weslaco_east": Layout(home_tens=(33, 51, 85, 119), home_ones=(56, 75, 85, 119),
                            away_tens=(222, 240, 85, 119), away_ones=(245, 264, 85, 119), period=(136, 150, 89, 115),
                            channel="max"),
+    # Weslaco High: PANTHERS left; the picture cuts off the GUEST score after its first digit.
+    "weslaco_high": Layout(home_tens=(88, 111, 78, 115), home_ones=(116, 140, 78, 115), away_tens=(301, 325, 78, 115),
+                           away_ones=(301, 325, 78, 115), period=(204, 225, 81, 113), home_only=True, hooked_seven=True),
 }
 
 
@@ -109,6 +117,7 @@ class Timeline:
     period: list[int | None]
     changes: list[ScoreChange] = field(default_factory=list)
     readable: float = 0.0  # share of frames where both scores could be read
+    home_only: bool = False  # the guest score isn't in the picture
 
     def final(self) -> tuple[int, int]:
         h = [c.after for c in self.changes if c.side == "home"]
@@ -165,7 +174,7 @@ def segment_levels(img: np.ndarray, layout: Layout) -> np.ndarray:
     return out
 
 
-def read_digit(levels: np.ndarray) -> int | None:
+def read_digit(levels: np.ndarray, hooked_seven: bool = False) -> int | None:
     """One digit from its 7 segment levels. None when it can't be read.
 
     The board's LEDs flicker, so the camera sometimes catches a digit half lit; those
@@ -176,6 +185,8 @@ def read_digit(levels: np.ndarray) -> int | None:
     if top < 150:
         return None
     lit = levels > max(75.0, 0.5 * top)
+    if hooked_seven and (lit == _HOOKED_SEVEN).all():
+        return 7
     ranked = sorted((int((lit != p).sum()), d) for d, p in _PATTERNS.items())
     if ranked[0][0] == 0:
         return ranked[0][1]
@@ -237,16 +248,18 @@ def _period_at(periods: list[int | None], i: int, span: int = 60) -> int | None:
     return near.most_common(1)[0][0] if near else None
 
 
-def build_timeline(levels: list[np.ndarray], fps: float) -> Timeline:
+def build_timeline(levels: list[np.ndarray], fps: float, layout: Layout | None = None) -> Timeline:
+    layout = layout or Layout()
     home, away, per = [], [], []
     for lv in levels:
-        d = [read_digit(lv[k]) for k in range(5)]
+        d = [read_digit(lv[k], layout.hooked_seven) for k in range(5)]
         home.append(read_score(d[0], d[1]))
-        away.append(read_score(d[2], d[3]))
+        away.append(None if layout.home_only else read_score(d[2], d[3]))
         per.append(d[4] if d[4] not in (BLANK,) else None)
     times = np.arange(len(levels)) / fps
-    tl = Timeline(times=times, home=home, away=away, period=per)
-    tl.readable = float(np.mean([h is not None and a is not None for h, a in zip(home, away)])) if levels else 0.0
+    tl = Timeline(times=times, home=home, away=away, period=per, home_only=layout.home_only)
+    tl.readable = float(np.mean([h is not None and (a is not None or layout.home_only)
+                                 for h, a in zip(home, away)])) if levels else 0.0
     for side, vals in (("home", home), ("away", away)):
         chain = _monotonic(_runs(vals))
         if chain and chain[0][0] != 0:
@@ -334,7 +347,9 @@ def read_film(src: Path, layouts: dict[str, Layout], width: int, height: int, du
             levels[name].append(segment_levels(img, layouts[name]))
         if progress and duration and n % 600 == 0:
             progress(min(0.99, n / first.fps / duration))
-    best = max(((name, build_timeline(levels[name], first.fps)) for name in names), key=lambda x: x[1].readable)
+    # One team's score is easier to misread by chance than two, so a home-only layout has to win clearly.
+    best = max(((name, build_timeline(levels[name], first.fps, layouts[name])) for name in names),
+               key=lambda x: x[1].readable * (0.5 if layouts[x[0]].home_only else 1.0))
     return best
 
 

@@ -177,7 +177,7 @@ class Engine:
             return msg
 
         home_final, away_final = tl.final()
-        us = our_side(game, home_final, away_final)
+        us = our_side(game, home_final, None if tl.home_only else away_final)
 
         # Start over on anything found automatically that the coach hasn't confirmed yet.
         old = (self.db.table("events").select("id, clip_path").eq("game_id", game["id"]).eq("source", "auto")
@@ -210,7 +210,8 @@ class Engine:
                 "period": c.period, "side": side, "points": pts, "source": "auto", "confidence": confidence(c),
                 "clip_status": "pending",
                 "extra": {
-                    "score_us": score[us], "score_opp": score["away" if us == "home" else "home"],
+                    **({} if tl.home_only else
+                       {"score_us": score[us], "score_opp": score["away" if us == "home" else "home"]}),
                     "board_hidden_s": round(c.gap, 1),
                     **({"board_jersey": c.jersey, "board_sure": c.jersey_sure} if c.jersey else {}),
                 },
@@ -220,7 +221,11 @@ class Engine:
 
         us_final, opp_final = (home_final, away_final) if us == "home" else (away_final, home_final)
         notes = [f"Found {len(rows)} made baskets on the scoreboard (final {us_final}-{opp_final})."]
-        if game.get("our_score") is not None and (game["our_score"], game.get("opp_score")) != (us_final, opp_final):
+        if tl.home_only:
+            who = "our" if us == "home" else f"{game['opponent']}'s"
+            notes = [f"Found {len(rows)} of {who} made baskets (final {home_final}). "
+                     "The other team's score is cut off in this film, so their baskets couldn't be found."]
+        elif game.get("our_score") is not None and (game["our_score"], game.get("opp_score")) != (us_final, opp_final):
             notes.append(f"The game says {game['our_score']}-{game.get('opp_score')}, so a score change may have been missed.")
         named = sum(1 for c in tl.changes if c.jersey)
         if named:
@@ -315,12 +320,12 @@ class Engine:
             time.sleep(self.cfg.poll_seconds)
 
 
-def our_side(game: dict, home_final: int, away_final: int) -> str:
+def our_side(game: dict, home_final: int, away_final: int | None) -> str:
     """Which scoreboard side is us: from the final score when we know it, else home/away."""
     ours, theirs = game.get("our_score"), game.get("opp_score")
     if ours is not None and theirs is not None and ours != theirs:
-        if (home_final, away_final) == (ours, theirs):
+        if home_final == ours and away_final in (theirs, None):
             return "home"
-        if (home_final, away_final) == (theirs, ours):
+        if home_final == theirs and away_final in (ours, None):
             return "away"
     return "away" if game.get("location") == "away" else "home"
