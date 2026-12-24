@@ -49,6 +49,8 @@ class Layout:
     period: tuple[int, int, int, int] = (152, 170, 83, 109)
     # Boards with a PLYR / FOUL / PTS panel: player tens, player ones, points tens, points ones, fouls
     player: tuple[tuple[int, int, int, int], ...] = ()
+    # Which brightness to read: "green" suits white/yellow digits, "max" also sees pure red LEDs
+    channel: str = "green"
     fps: float = 2.0
 
     @classmethod
@@ -64,7 +66,7 @@ class Layout:
         return [self.home_tens, self.home_ones, self.away_tens, self.away_ones, self.period, *self.player]
 
 
-# Scoreboards seen so far. Both films put the gym's scoreboard in the same corner.
+# Scoreboards seen so far. All three films put the gym's scoreboard in the same corner.
 LAYOUTS: dict[str, Layout] = {
     # McAllen High: red/white digits, HOME left, AWAY right.
     "mcallen": Layout(player=((101, 118, 143, 171), (121, 138, 143, 171), (185, 202, 143, 171),
@@ -72,6 +74,10 @@ LAYOUTS: dict[str, Layout] = {
     # Mercedes (home gym): yellow digits, TIGERS left, VISITOR right; a score of 0 is dark.
     "mercedes": Layout(home_tens=(30, 52, 53, 91), home_ones=(57, 80, 53, 91),
                        away_tens=(259, 281, 53, 91), away_ones=(285, 308, 53, 91), period=(156, 172, 60, 85)),
+    # Weslaco East: red digits, WILDCATS left, GUEST right.
+    "weslaco_east": Layout(home_tens=(33, 51, 85, 119), home_ones=(56, 75, 85, 119),
+                           away_tens=(222, 240, 85, 119), away_ones=(245, 264, 85, 119), period=(136, 150, 89, 115),
+                           channel="max"),
 }
 
 
@@ -144,8 +150,9 @@ def segment_levels(img: np.ndarray, layout: Layout) -> np.ndarray:
     """Brightness of each segment of each digit: shape (digits, 7 segments).
 
     Lit LED segments are near white; unlit ones are dim grey on a blue board, so the
-    green channel separates them best."""
-    g = img[..., 1]
+    green channel separates them best. Pure red LEDs are dark in green, so those boards
+    use the brightest channel instead."""
+    g = img.max(axis=2) if layout.channel == "max" else img[..., 1]
     cells = layout.cells()
     out = np.zeros((len(cells), 7), np.float32)
     for k, (x0, x1, y0, y1) in enumerate(cells):
