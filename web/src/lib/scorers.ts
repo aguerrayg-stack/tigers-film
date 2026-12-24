@@ -88,5 +88,7 @@ export function suggest(e: ClipEvent, scorers: Scorer[], left: ReturnType<typeof
   const score = (s: Scorer) => (k ? left.get(s.key)?.[k] ?? 0 : 0);
   const likely = side.filter((s) => score(s) > 0).sort((a, b) => score(b) - score(a));
   const rest = side.filter((s) => score(s) <= 0);
-  return { likely, rest, best: likely[0] ?? (side.length === 1 ? side[0] : undefined) };
+  // Only pick for the coach when there's one real candidate; otherwise "most makes left" is a guess.
+  const only = likely.length === 1 ? likely[0] : side.length === 1 ? side[0] : undefined;
+  return { likely, rest, best: only };
 }
