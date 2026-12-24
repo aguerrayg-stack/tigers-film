@@ -18,6 +18,8 @@ export type ClipEvent = {
 export type EventExtra = {
   score_us?: number; score_opp?: number; board_hidden_s?: number;
   scorer_key?: string; scorer_label?: string;
+  /** Jersey number the scoreboard's PLYR panel showed for this basket, and whether that player's points went up by exactly it. */
+  board_jersey?: string; board_sure?: boolean;
   /** What the coach said happened. ft_pair is the older name for ft_2of2. */
   play?: Play; ft_pair?: boolean;
   /** Coach said this clip is not a basket. Kept so it can be put back. */

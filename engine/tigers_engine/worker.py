@@ -212,6 +212,7 @@ class Engine:
                 "extra": {
                     "score_us": score[us], "score_opp": score["away" if us == "home" else "home"],
                     "board_hidden_s": round(c.gap, 1),
+                    **({"board_jersey": c.jersey, "board_sure": c.jersey_sure} if c.jersey else {}),
                 },
             })
         for i in range(0, len(rows), 100):
@@ -221,6 +222,9 @@ class Engine:
         notes = [f"Found {len(rows)} made baskets on the scoreboard (final {us_final}-{opp_final})."]
         if game.get("our_score") is not None and (game["our_score"], game.get("opp_score")) != (us_final, opp_final):
             notes.append(f"The game says {game['our_score']}-{game.get('opp_score')}, so a score change may have been missed.")
+        named = sum(1 for c in tl.changes if c.jersey)
+        if named:
+            notes.append(f"The scoreboard also showed who scored on {named} of them.")
         hidden = sum(1 for c in tl.changes if c.gap > 4)
         if hidden:
             notes.append(f"For {hidden} of them the scoreboard was dark for a while, so those clips are longer.")

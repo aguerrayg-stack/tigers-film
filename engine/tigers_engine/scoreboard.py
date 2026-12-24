@@ -6,6 +6,9 @@ seven-segment digits, clean the readings up, and turn every score change into a
 made-basket event: when it happened, which team, and how many points.
 
 No Tally timing is needed, so it still works when the Tally clock was started late.
+
+Some boards also show the last scorer: PLYR (jersey number), FOUL and PTS (that player's
+total). Where they do, attach_scorers() reads who made each basket, for both teams.
 """
 from __future__ import annotations
 
@@ -44,23 +47,28 @@ class Layout:
     away_tens: tuple[int, int, int, int] = (250, 271, 80, 116)
     away_ones: tuple[int, int, int, int] = (277, 298, 80, 116)
     period: tuple[int, int, int, int] = (152, 170, 83, 109)
+    # Boards with a PLYR / FOUL / PTS panel: player tens, player ones, points tens, points ones, fouls
+    player: tuple[tuple[int, int, int, int], ...] = ()
     fps: float = 2.0
 
     @classmethod
     def from_json(cls, data: dict | None) -> "Layout":
         if not data:
             return cls()
-        known = {k: tuple(v) if isinstance(v, list) else v for k, v in data.items() if k in cls.__dataclass_fields__}
+        def tup(v):
+            return tuple(tup(x) for x in v) if isinstance(v, list) else v
+        known = {k: tup(v) for k, v in data.items() if k in cls.__dataclass_fields__}
         return cls(**known)
 
     def cells(self) -> list[tuple[int, int, int, int]]:
-        return [self.home_tens, self.home_ones, self.away_tens, self.away_ones, self.period]
+        return [self.home_tens, self.home_ones, self.away_tens, self.away_ones, self.period, *self.player]
 
 
 # Scoreboards seen so far. Both films put the gym's scoreboard in the same corner.
 LAYOUTS: dict[str, Layout] = {
     # McAllen High: red/white digits, HOME left, AWAY right.
-    "mcallen": Layout(),
+    "mcallen": Layout(player=((101, 118, 143, 171), (121, 138, 143, 171), (185, 202, 143, 171),
+                              (206, 223, 143, 171), (153, 170, 143, 171))),
     # Mercedes (home gym): yellow digits, TIGERS left, VISITOR right; a score of 0 is dark.
     "mercedes": Layout(home_tens=(30, 52, 53, 91), home_ones=(57, 80, 53, 91),
                        away_tens=(259, 281, 53, 91), away_ones=(285, 308, 53, 91), period=(156, 172, 60, 85)),
@@ -75,6 +83,8 @@ class ScoreChange:
     t_last_before: float  # last time the old score was seen (film seconds)
     t_first_after: float  # first time the new score was seen
     period: int | None
+    jersey: str | None = None        # who scored, when the board shows it
+    jersey_sure: bool = False        # the player's point total on the board went up by exactly this basket
 
     @property
     def points(self) -> int:
@@ -131,13 +141,14 @@ def frames(src: Path, layout: Layout, width: int, height: int) -> Iterator[np.nd
 
 
 def segment_levels(img: np.ndarray, layout: Layout) -> np.ndarray:
-    """Brightness of each segment of each digit: shape (5 digits, 7 segments).
+    """Brightness of each segment of each digit: shape (digits, 7 segments).
 
     Lit LED segments are near white; unlit ones are dim grey on a blue board, so the
     green channel separates them best."""
     g = img[..., 1]
-    out = np.zeros((5, 7), np.float32)
-    for k, (x0, x1, y0, y1) in enumerate(layout.cells()):
+    cells = layout.cells()
+    out = np.zeros((len(cells), 7), np.float32)
+    for k, (x0, x1, y0, y1) in enumerate(cells):
         w, h = x1 - x0, y1 - y0
         for s, name in enumerate(SEG_ORDER):
             sx0, sx1, sy0, sy1 = SEGMENTS[name]
@@ -241,7 +252,67 @@ def build_timeline(levels: list[np.ndarray], fps: float) -> Timeline:
             first = next((i for i in range(a[2] + 1, b[1] + 1) if vals[i] == b[0]), b[1])
             tl.changes.append(ScoreChange(side, a[0], b[0], float(times[a[2]]), float(times[first]), _period_at(per, first)))
     tl.changes.sort(key=lambda c: c.t_first_after)
+    if levels and len(levels[0]) >= 10:
+        attach_scorers(tl.changes, player_runs(levels, fps))
     return tl
+
+
+# ---------- who scored (boards with a PLYR panel) ----------
+
+@dataclass
+class PlayerRun:
+    """A stretch where the board showed one player: jersey number, points and fouls."""
+    jersey: int
+    points: int
+    fouls: int
+    start: float
+    end: float
+
+
+def player_runs(levels: list[np.ndarray], fps: float, min_len: int = 3) -> list[PlayerRun]:
+    readings = []
+    for lv in levels:
+        d = [read_digit(x) for x in lv[5:10]]
+        jersey, points, fouls = read_score(d[0], d[1]), read_score(d[2], d[3]), d[4]
+        ok = jersey is not None and points is not None and fouls not in (None, BLANK)
+        # Glow inside a 0 can read as 8; nobody has 8 fouls.
+        readings.append((jersey, points, 0 if fouls == 8 else fouls) if ok else None)
+    return [PlayerRun(*v, start / fps, last / fps) for v, start, last, _ in _runs(readings, min_len)]
+
+
+def attach_scorers(changes: list[ScoreChange], runs: list[PlayerRun], late: float = 25.0) -> None:
+    """Name the scorer of each change from the PLYR panel.
+
+    The operator enters the player right after a basket, so the panel switches to that player
+    with their new total. The total has to go up by what the basket was worth, which rules out
+    the panel showing a player for a foul. The panel doesn't say which team, so totals are kept
+    per side. When a total jumps by more than one basket, an earlier basket was never credited on
+    screen; if exactly one nameless basket of that side fits the difference, it was this player's.
+    """
+    total: dict[tuple[str, int], int] = {}
+    seen: dict[tuple[str, int], float] = {}
+    for i, c in enumerate(changes):
+        until = min(c.t_first_after + late, changes[i + 1].t_first_after + 1 if i + 1 < len(changes) else float("inf"))
+        near = [r for r in runs if c.t_last_before - 1 <= r.start <= until]
+        gained = lambda r: r.points - total.get((c.side, r.jersey), 0)  # noqa: E731
+        hit = next((r for r in near if gained(r) == c.points), None)
+        if hit:
+            c.jersey, c.jersey_sure = str(hit.jersey), c.points <= 3
+        else:
+            for r in near:
+                extra = gained(r) - c.points
+                if not 1 <= extra <= 3 or r.start < c.t_first_after - 1:
+                    continue
+                since = seen.get((c.side, r.jersey), -1.0)
+                missed = [m for m in changes[:i] if m.side == c.side and not m.jersey
+                          and m.points == extra and m.t_first_after > since]
+                if len(missed) == 1:
+                    hit = r
+                    c.jersey = missed[0].jersey = str(r.jersey)
+                    break
+        if hit:
+            total[(c.side, hit.jersey)] = hit.points
+            seen[(c.side, hit.jersey)] = c.t_first_after
 
 
 def read_film(src: Path, layouts: dict[str, Layout], width: int, height: int, duration: float | None = None,
