@@ -1,9 +1,11 @@
 [project]
 name = "tigers-engine"
-version = "0.4.2"
+version = "0.5.0"
 description = "War Room engine: watches the film inbox on the Mac, cuts clips and uploads them to Supabase."
 requires-python = ">=3.10"
-dependencies = ["supabase>=2.10", "python-dotenv>=1.0", "numpy>=1.26"]
+# opencv: from 5.1 its Mac build needs macOS 15; the coach's Mac is on 14.
+dependencies = ["supabase>=2.10", "python-dotenv>=1.0", "numpy>=1.26",
+                "onnxruntime>=1.20", "opencv-python-headless>=4.10,<4.14", "scipy>=1.13"]
 
 [project.scripts]
 tigers-engine = "tigers_engine.cli:main"
@@ -14,3 +16,6 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 packages = ["tigers_engine"]
+
+[tool.setuptools.package-data]
+tigers_engine = ["models/*.onnx"]

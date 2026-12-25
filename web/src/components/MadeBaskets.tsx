@@ -36,8 +36,8 @@ const NO_ROSTER: OppPlayer[] = [];
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: allEvents, stats, job, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = [] }: {
-  game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; ourName: string; isCoach: boolean;
+export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = [] }: {
+  game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; readJob?: EngineJob | null; ourName: string; isCoach: boolean;
   plays?: TallyEventRow[]; hudl?: HudlMake[]; oppRoster?: OppPlayer[]; tagRows?: TagRow[];
 }) {
   const router = useRouter();
@@ -51,11 +51,12 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
   const removed = allEvents.filter((e) => e.extra?.rejected);
 
   const running = job?.status === "queued" || job?.status === "running";
+  const reading = readJob?.status === "queued" || readJob?.status === "running";
   useEffect(() => {
-    if (!running) return;
+    if (!running && !reading) return;
     const t = setInterval(() => router.refresh(), 10_000);
     return () => clearInterval(t);
-  }, [running, router]);
+  }, [running, reading, router]);
 
   const scorers = useMemo(() => scorersFrom(stats, game.opponent, oppRoster), [stats, game.opponent, oppRoster]);
   const { tags, toggle, error: tagError } = useTags(allEvents, plays, tagRows);
@@ -76,8 +77,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
    * Clips cut while the scoreboard was dark are re-cut around the time the Tally says the basket went in.
    */
   async function fillFromTally(auto = false) {
-    const todo = events.filter((e) => !e.confirmed_at && matches.get(e.id)?.confident);
-    if (!todo.length) { if (!auto) setMsg("Nothing to fill: every basket the Tally or scoreboard names is already done."); return; }
+    const todo = events.filter((e) => !e.confirmed_at && matches.get(e.id)?.confident && !(auto && e.extra?.no_autofill));
+    if (!todo.length) { if (!auto) setMsg("Nothing to fill: every basket the Tally, scoreboard or film is sure about is already done."); return; }
     setBusy(true); setMsg(null);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -108,7 +109,11 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
     }
     const left = events.filter((e) => !e.confirmed_at && e.side === "us").length - todo.filter((e) => e.side === "us").length;
     const bys = new Set(todo.map((e) => matches.get(e.id)!.by));
-    const from = bys.has("both") || bys.size > 1 ? "your Tiger Tally and the scoreboard" : bys.has("scoreboard") ? "the scoreboard" : "your Tiger Tally";
+    const from = [
+      bys.has("tally") || bys.has("both") ? "your Tiger Tally" : "",
+      bys.has("scoreboard") || bys.has("both") ? "the scoreboard" : "",
+      bys.has("film") ? "the film" : "",
+    ].filter(Boolean).join(" and ");
     setLast({ kind: "tally", id: todo[0].id, ids: todo.map((e) => e.id) });
     setBusy(false);
     setMsg(`Filled ${todo.length} scorer${todo.length === 1 ? "" : "s"} from ${from}` +
@@ -117,15 +122,17 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
     router.refresh();
   }
 
-  // Coaches: fill in the scorers as soon as the page has the made baskets and something that names them.
-  const filled = useRef(false);
+  // Coaches: fill in the scorers as soon as the page has the made baskets and something that names them,
+  // and again when the Mac finishes reading the film.
+  const filled = useRef<string | null>(null);
+  const fillRound = `${readJob?.id ?? ""}:${readJob?.status ?? ""}`;
   useEffect(() => {
-    if (filled.current || !isCoach || running) return;
-    if (!events.some((e) => !e.confirmed_at && matches.get(e.id)?.confident)) return;
-    const t = setTimeout(() => { filled.current = true; void fillFromTally(true); }, 0);
+    if (filled.current === fillRound || !isCoach || running || busy) return;
+    if (!events.some((e) => !e.confirmed_at && !e.extra?.no_autofill && matches.get(e.id)?.confident)) return;
+    const t = setTimeout(() => { filled.current = fillRound; void fillFromTally(true); }, 0);
     return () => clearTimeout(t);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per page load
-  }, [isCoach, plays.length, events.length, running]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once per page load and per finished read
+  }, [isCoach, plays.length, allEvents, running, fillRound, busy]);
 
   function nextAfter(id: string) {
     // Stay in the list the coach is working through.
@@ -144,6 +151,15 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
     const { error } = await supabase.from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "find_makes" });
     setBusy(false);
     if (error) setMsg(error.message);
+    router.refresh();
+  }
+
+  /** Have the Mac read the shooter's jersey for every basket that has no scorer yet. */
+  async function readScorers() {
+    setBusy(true); setMsg(null);
+    const { error } = await createClient().from("engine_jobs").insert({ team_id: game.team_id, game_id: game.id, kind: "read_scorers" });
+    setBusy(false);
+    if (error) setMsg(error.code === "23514" ? "Your database needs the newest update first: run 20261225000000_read_scorers.sql in Supabase." : error.message);
     router.refresh();
   }
 
@@ -214,8 +230,15 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
     router.refresh();
   }
 
+  /** Take a scorer back, and keep it from being filled in again by itself. */
+  async function unconfirm(e: ClipEvent) {
+    await createClient().from("events").update({
+      confirmed_at: null, confirmed_by: null, extra: { ...(e.extra ?? {}), no_autofill: true },
+    }).eq("id", e.id);
+  }
+
   async function undo(e: ClipEvent) {
-    await createClient().from("events").update({ confirmed_at: null, confirmed_by: null }).eq("id", e.id);
+    await unconfirm(e);
     router.refresh();
   }
 
@@ -242,7 +265,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
     if (last.kind === "confirm" && e) await undo(e);
     if (last.kind === "reject" && e) await putBack(e);
     if (last.kind === "tally") {
-      await supabase.from("events").update({ confirmed_at: null, confirmed_by: null }).in("id", last.ids);
+      for (const x of allEvents.filter((q) => last.ids.includes(q.id))) await unconfirm(x);
     }
     if (last.kind === "split") {
       const b = last.before;
@@ -308,7 +331,13 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
             <button className="btn-ghost" disabled={busy || running || game.film_source !== "mac"} onClick={findMakes}>
               {events.length ? "Find again" : "Find made baskets"}
             </button>
-            {(plays.length > 0 || events.some((e) => e.extra?.board_jersey)) && (
+            {events.some((e) => !e.confirmed_at) && game.film_source === "mac" && (
+              <button className="btn-ghost" disabled={busy || running || reading} onClick={readScorers}
+                title="Your Mac finds each shooter and reads their jersey number. It can take an hour or more.">
+                Read scorers from film
+              </button>
+            )}
+            {(plays.length > 0 || events.some((e) => e.extra?.board_jersey || e.extra?.film_jersey)) && (
               <button className="btn-ghost" disabled={busy || running} onClick={() => fillFromTally()}>Fill in scorers</button>
             )}
             <button className="btn" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>
@@ -319,6 +348,15 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, ourNa
         <p className="text-sm text-sky-300">
           Your Mac is reading the scoreboard and cutting clips… {Math.round((job?.progress ?? 0) * 100)}%
         </p>
+      )}
+      {reading && !running && (
+        <p className="text-sm text-sky-300">
+          {readJob?.status === "queued" ? "Waiting for your Mac to start reading jerseys."
+            : `Your Mac is reading jerseys in the film… ${Math.round((readJob?.progress ?? 0) * 100)}%. This can take an hour or more. Keep it plugged in with the lid open; you can keep working here.`}
+        </p>
+      )}
+      {readJob && !reading && readJob.message && events.some((e) => !e.confirmed_at) && (
+        <p className={`text-xs ${readJob.status === "error" ? "text-amber-300" : "text-white/60"}`}>{readJob.message}</p>
       )}
       {!events.length && !running && (
         <p className="muted">
@@ -427,7 +465,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
       )}
       {tally && !e.confirmed_at && !e.extra?.rejected && (
         <p className={`text-xs ${tally.confident ? "text-emerald-300" : "text-amber-300"}`}>
-          {tally.by === "scoreboard" ? "Scoreboard" : "Tiger Tally"}: {tally.jersey ? `#${tally.jersey}${tally.name ? ` ${tally.name}` : ""}` : "no match"}. {tally.why}
+          {tally.by === "scoreboard" ? "Scoreboard" : tally.by === "film" ? "Film" : "Tiger Tally"}: {tally.jersey ? `#${tally.jersey}${tally.name ? ` ${tally.name}` : ""}` : "no match"}. {tally.why}
         </p>
       )}
       {e.extra?.rejected ? (
@@ -456,7 +494,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
             <select className="input" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
               <option value="">Who scored?</option>
               {fromTally && (
-                <optgroup label={tally?.by === "scoreboard" ? "Scoreboard says" : "Tiger Tally says"}>
+                <optgroup label={tally?.by === "scoreboard" ? "Scoreboard says" : tally?.by === "film" ? "Film says" : "Tiger Tally says"}>
                   <option value={fromTally.key}>{fromTally.label}</option>
                 </optgroup>
               )}

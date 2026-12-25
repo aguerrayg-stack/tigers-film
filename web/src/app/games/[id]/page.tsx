@@ -37,8 +37,8 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
       supabase.from("engine_heartbeats").select("host, seen_at, version").eq("team_id", team.id),
       supabase.from("playlists").select("id, name").eq("team_id", team.id).order("created_at", { ascending: false }),
       supabase.from("tally_imports").select("id, file_name, kind, row_count, imported_at").eq("game_id", id).order("imported_at", { ascending: false }),
-      supabase.from("engine_jobs").select("id, kind, status, progress, message, created_at").eq("game_id", id).eq("kind", "find_makes")
-        .order("created_at", { ascending: false }).limit(1),
+      supabase.from("engine_jobs").select("id, kind, status, progress, message, created_at").eq("game_id", id).in("kind", ["find_makes", "read_scorers"])
+        .order("created_at", { ascending: false }).limit(20),
       // Missing until migration 20261218050000 is run; the page works without it.
       supabase.from("tally_events").select("source_id, seq, tapped_at, side, jersey, player_name, type, period, x, y, clock_s, extra").eq("game_id", id).order("seq"),
       supabase.from("shots").select("jersey, points").eq("game_id", id).eq("source", "hudl").eq("side", "us").eq("made", true),
@@ -120,7 +120,8 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
             <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{scouting ? rosterPanel : tallyPanel}</div>
           )}
           {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
-          <MadeBaskets game={g} events={auto} stats={lines} job={(jobs?.[0] ?? null) as EngineJob | null}
+          <MadeBaskets game={g} events={auto} stats={lines} job={(jobs?.find((j) => j.kind === "find_makes") ?? null) as EngineJob | null}
+            readJob={(jobs?.find((j) => j.kind === "read_scorers") ?? null) as EngineJob | null}
             ourName={ourName} isCoach={isCoach} plays={(tallyPlays ?? []) as TallyEventRow[]} hudl={hudlMakes ?? []}
             oppRoster={oppRoster} tagRows={(tagRows ?? []) as TagRow[]} />
           {scouting && setupDone && rosterPanel}

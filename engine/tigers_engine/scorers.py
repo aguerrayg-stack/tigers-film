@@ -1,0 +1,394 @@
+"""Read who made a basket from the film: find the shooter, then the number on their jersey.
+
+For one basket the reader looks at the 8 seconds before the scoreboard changed:
+1. find the ball and the rim, and the last moment the ball was over the rim (the make),
+2. follow the ball back from there to the last player who held it,
+3. read the jersey number on every clear view of that player and add up the votes.
+
+It runs as its own process (`python -m tigers_engine.scorers jobs.json`), so a crash in the
+Mac's graphics code can't take the engine down. Each basket's result is saved as it finishes,
+so a restart carries on where it stopped.
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Iterator
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+from scipy.optimize import linear_sum_assignment
+
+from .picks import READER
+
+MODELS = Path(__file__).parent / "models"
+FPS, W, H = 30, 1920, 1080
+BEFORE_S, AFTER_S = 8.0, 0.4
+POSE_TOP = 216  # nobody on the court is above this line, so the pose model skips it
+NUMBERS = ["00", *map(str, range(56))]
+BALL, RIM = 0, 1
+
+
+# ---------- models ----------
+
+class Models:
+    def __init__(self, coreml: bool = False):
+        self.coreml = coreml
+        self.ball, self.pose = self._load("ball"), self._load("pose")
+        self.numbers = self._load("numbers", coreml=False)  # small, and its batch size changes
+
+    def _load(self, name: str, coreml: bool | None = None) -> ort.InferenceSession:
+        providers: list = ["CPUExecutionProvider"]
+        if self.coreml if coreml is None else coreml:
+            providers.insert(0, ("CoreMLExecutionProvider", {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}))
+        opts = ort.SessionOptions()
+        opts.log_severity_level = 3
+        return ort.InferenceSession(str(MODELS / f"{name}.onnx"), opts, providers=providers)
+
+    @staticmethod
+    def _run(net: ort.InferenceSession, im: np.ndarray) -> np.ndarray:
+        x = im[..., ::-1].transpose(2, 0, 1)[None].astype(np.float32) / 255
+        return net.run(None, {net.get_inputs()[0].name: x})[0][0].T
+
+    def ball_and_rim(self, im: np.ndarray) -> list[list[float]]:
+        """[x0, y0, x1, y1, confidence, BALL or RIM] for each find."""
+        out = self._run(self.ball, cv2.copyMakeBorder(im, 4, 4, 0, 0, cv2.BORDER_CONSTANT, value=(114, 114, 114)))
+        cls = out[:, 4:6].argmax(1)
+        boxes, conf, keep = _nms(out[:, :4], out[:, 4:6].max(1), 0.08, cls)
+        return [[b[0], b[1] - 4, b[2], b[3] - 4, float(c), int(cls[i])] for b, c, i in zip(boxes, conf, keep)]
+
+    def players(self, im: np.ndarray) -> list[dict]:
+        """Each person's box and 17 body points (x, y, confidence)."""
+        out = self._run(self.pose, im[POSE_TOP:])
+        boxes, _, keep = _nms(out[:, :4], out[:, 4], 0.3)
+        people = []
+        for b, i in zip(boxes, keep):
+            pts = out[i, 5:].reshape(17, 3).copy()
+            pts[:, 1] += POSE_TOP
+            people.append({"b": [b[0], b[1] + POSE_TOP, b[2], b[3] + POSE_TOP], "k": pts.tolist()})
+        return people
+
+    def read_numbers(self, crops: list[np.ndarray]) -> np.ndarray:
+        """Per crop: chance a number shows, 11 tens digits (last = none), 10 ones digits."""
+        out = [np.zeros((0, 22), np.float32)]
+        for i in range(0, len(crops), 64):
+            x = np.stack(crops[i:i + 64])[..., ::-1].transpose(0, 3, 1, 2).astype(np.float32) / 255
+            out.append(self.numbers.run(None, {"images": x})[0])
+        return np.vstack(out)
+
+
+def _nms(cxcywh: np.ndarray, conf: np.ndarray, min_conf: float, cls: np.ndarray | None = None):
+    idx = np.where(conf > min_conf)[0]
+    if not len(idx):
+        return [], [], []
+    c = cxcywh[idx].astype(np.float64)
+    xywh = np.column_stack([c[:, 0] - c[:, 2] / 2, c[:, 1] - c[:, 3] / 2, c[:, 2], c[:, 3]])
+    apart = xywh.copy()
+    if cls is not None:
+        apart[:, 0] += cls[idx] * 8000  # different things never suppress each other
+    keep = np.array(cv2.dnn.NMSBoxes(apart.tolist(), conf[idx].astype(float).tolist(), min_conf, 0.7)).flatten()[:300]
+    boxes = [[max(0.0, x), max(0.0, y), min(float(W), x + w), y + h] for x, y, w, h in xywh[keep].tolist()]
+    return boxes, conf[idx][keep].tolist(), idx[keep].tolist()
+
+
+# ---------- frames ----------
+
+def film_frames(film: Path, start: float, dur: float) -> Iterator[np.ndarray]:
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    if platform.system() == "Darwin":
+        cmd += ["-hwaccel", "videotoolbox"]
+    cmd += ["-ss", f"{start:.3f}", "-i", str(film), "-t", f"{dur:.3f}", "-an",
+            "-vf", f"fps={FPS},scale={W}:{H}", "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:"]
+    size = W * H * 3
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    assert proc.stdout
+    try:
+        while len(buf := proc.stdout.read(size)) == size:
+            yield np.frombuffer(buf, np.uint8).reshape(H, W, 3)
+    finally:
+        proc.stdout.close()
+        proc.wait()
+
+
+# ---------- players: shirt color, number crops, tracks ----------
+
+def _is_white(e: dict) -> bool:
+    return e["v"] > 118 and e["s"] < 90
+
+
+def _number_crop(im: np.ndarray, k: list, size: int = 96) -> np.ndarray | None:
+    """Square around the chest or back, or None when the body points aren't clear."""
+    ls, rs, lh, rh = k[5], k[6], k[11], k[12]
+    if min(ls[2], rs[2]) < 0.5 or min(lh[2], rh[2]) < 0.4:
+        return None
+    top, bot = (ls[1] + rs[1]) / 2, (lh[1] + rh[1]) / 2
+    h = bot - top
+    if h < 25:
+        return None
+    cx, cy, r = (ls[0] + rs[0] + lh[0] + rh[0]) / 4, (top + bot) / 2 - 0.08 * h, 0.62 * h
+    x0, y0, x1, y1 = (int(round(v)) for v in (cx - r, cy - r, cx + r, cy + r))
+    p = max(0, -x0, -y0, x1 - im.shape[1], y1 - im.shape[0])
+    if p:
+        im = cv2.copyMakeBorder(im, p, p, p, p, cv2.BORDER_REPLICATE)
+        x0, y0, x1, y1 = x0 + p, y0 + p, x1 + p, y1 + p
+    return cv2.resize(im[y0:y1, x0:x1], (size, size), interpolation=cv2.INTER_CUBIC)
+
+
+def _describe(im: np.ndarray, person: dict, crops: list[np.ndarray]) -> dict | None:
+    b, k = person["b"], person["k"]
+    w, h = b[2] - b[0], b[3] - b[1]
+    if h < 60:
+        return None
+    body = [k[j] for j in (5, 6, 11, 12)]
+    if min(p[2] for p in body) > 0.3:
+        x = float(np.mean([p[0] for p in body]))
+        top, bot = (body[0][1] + body[1][1]) / 2, (body[2][1] + body[3][1]) / 2
+        half = max(6, 0.22 * (bot - top))
+        x0, x1, y0, y1 = x - half, x + half, top + 0.1 * (bot - top), bot - 0.1 * (bot - top)
+    else:
+        x0, x1, y0, y1 = b[0] + 0.35 * w, b[0] + 0.65 * w, b[1] + 0.22 * h, b[1] + 0.42 * h
+    shirt = im[int(max(0, y0)):int(max(y0 + 4, y1)), int(max(0, x0)):int(max(x0 + 4, x1))]
+    e = {"b": b, "v": 0.0, "s": 0.0, "i": -1, "k": [k[9], k[10]]}
+    if shirt.size:
+        hsv = cv2.cvtColor(shirt, cv2.COLOR_BGR2HSV).reshape(-1, 3)
+        e["v"], e["s"] = float(np.median(hsv[:, 2])), float(np.median(hsv[:, 1]))
+    crop = _number_crop(im, k)
+    if crop is not None:
+        e["i"] = len(crops)
+        crops.append(crop)
+    return e
+
+
+def _tracks(frames: list[tuple[int, list[dict]]]) -> list[dict]:
+    """Join each player's boxes from frame to frame, allowing for the camera panning."""
+    def centers(es: list[dict]) -> np.ndarray:
+        return np.array([((e["b"][0] + e["b"][2]) / 2, (e["b"][1] + e["b"][3]) / 2) for e in es])
+
+    def height(e: dict) -> float:
+        return e["b"][3] - e["b"][1]
+
+    tracks: list[dict] = []
+    active: list[dict] = []
+    for f, es in frames:
+        active = [t for t in active if f - t["f"][-1] <= 15]
+        pairs: list[tuple[int, int]] = []
+        if active and es:
+            a, b = centers([t["e"][-1] for t in active]), centers(es)
+            wrong_team = np.array([[(t["w"] > 0.5) != _is_white(e) for e in es] for t in active])
+            pan = np.zeros(2)
+            for it in range(3):
+                d = np.linalg.norm(a[:, None] + pan - b[None], axis=2) + 150 * wrong_team
+                r, c = linear_sum_assignment(np.minimum(d, 260))
+                near = [(i, j) for i, j in zip(r, c) if d[i, j] < (260 if it == 0 else 120)]
+                if near:
+                    pan = np.median([b[j] - a[i] for i, j in near], axis=0)
+            d = d + 0.25 * np.array([[abs(height(t["e"][-1]) - height(e)) for e in es] for t in active])
+            r, c = linear_sum_assignment(np.minimum(d, 75))
+            pairs = [(i, j) for i, j in zip(r, c) if d[i, j] < 75]
+        used = set()
+        for i, j in pairs:
+            t = active[i]
+            t["e"].append(es[j])
+            t["f"].append(f)
+            t["w"] = 0.85 * t["w"] + 0.15 * _is_white(es[j])
+            used.add(j)
+        for j, e in enumerate(es):
+            if j not in used:
+                t = {"f": [f], "e": [e], "w": float(_is_white(e))}
+                active.append(t)
+                tracks.append(t)
+    return tracks
+
+
+# ---------- the shot ----------
+
+def _ball_path(finds: dict[int, list], at: int) -> tuple[int, list] | None:
+    """The frame the ball went over the rim, and the ball's path back from there. `at` = scoreboard change."""
+    rim = {}
+    for f, bs in finds.items():
+        rims = [b for b in bs if b[5] == RIM and b[4] > 0.3]
+        if rims:
+            b = max(rims, key=lambda q: q[4])
+            rim[f] = ((b[0] + b[2]) / 2, b[1], b[2] - b[0], b[3] - b[1])
+    if len(rim) < 5:
+        return None
+    rf = sorted(rim)
+    known = np.array([rim[f] for f in rf])
+
+    def rim_at(f: int) -> list[float]:
+        return [float(np.interp(f, rf, known[:, i])) for i in range(4)]
+
+    balls = {f: [b for b in bs if b[5] == BALL and b[4] > 0.1] for f, bs in sorted(finds.items())}
+    make = None
+    for reach, min_conf in ((0.6, 0.5), (1.0, 0.4)):
+        for f, bs in balls.items():
+            if at - 165 <= f <= at - 12:
+                x, y, w, h = rim_at(f)
+                for b in bs:
+                    u, v = ((b[0] + b[2]) / 2 - x) / w, ((b[1] + b[3]) / 2 - y) / h
+                    if abs(u) < reach and -1.3 < v < 0.18 and b[4] > min_conf:
+                        make = f
+        if make is not None:
+            break
+    if make is None:
+        return None
+
+    # Ball finds before the make, measured from the rim so camera moves cancel out.
+    pts = []
+    for f, bs in balls.items():
+        if make - 150 <= f <= make:
+            x, y, _, _ = rim_at(f)
+            pts += [(f, (b[0] + b[2]) / 2 - x, (b[1] + b[3]) / 2 - y, b[4], b) for b in bs if b[4] > 0.25]
+    if not pts:
+        return make, []
+    seen = len({p[0] for p in pts})
+    xy = np.array([p[1:3] for p in pts])
+    # Something ball-like that never moves (a ball on a rack, a logo) isn't the ball in play.
+    still = [len({pts[j][0] for j in np.where(np.abs(xy - xy[i]).max(1) < 9)[0]}) > 0.35 * max(seen, 20)
+             for i in range(len(pts))]
+    _, _, rw, rh = rim_at(make)
+    best, prev = [-9.0] * len(pts), [-1] * len(pts)
+    ends = {i for i, p in enumerate(pts) if p[0] == make and abs(p[1]) < 1.7 * rw and abs(p[2]) < 1.7 * rh}
+    for i in sorted(range(len(pts)), key=lambda q: -pts[q][0]):
+        if i in ends:
+            best[i] = pts[i][3]
+            continue
+        if still[i]:
+            continue
+        for j in range(len(pts)):
+            dt = pts[j][0] - pts[i][0]
+            if best[j] > 0 and 0 < dt <= 36:
+                ds = float(np.hypot(pts[i][1] - pts[j][1], pts[i][2] - pts[j][2]))
+                if ds <= 30 + 42 * dt:
+                    q = best[j] + pts[i][3] - 0.035 * (dt - 2) - 0.35 * max(0.0, ds / dt - 25) / 25 - 0.1
+                    if q > best[i] and q > 0:
+                        best[i], prev[i] = q, j
+    path = []
+    if ends:
+        i = int(np.argmax(best))
+        while i >= 0:
+            path.append((pts[i][0], pts[i][4]))
+            i = prev[i]
+    return make, path
+
+
+def _shooter(make: int, path: list, tracks: list[dict], white: bool) -> tuple[int, dict] | None:
+    """The last player in that color to hold the ball before the make, and when they let go."""
+    held = []
+    for f, b in path:
+        if not make - 110 <= f <= make:
+            continue
+        cx, cy, d = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, max(b[2] - b[0], b[3] - b[1], 14)
+        for ti, t in enumerate(tracks):
+            j = int(np.argmin([abs(a - f) for a in t["f"]]))
+            e = t["e"][j]
+            if abs(t["f"][j] - f) > 2 or (t["w"] > 0.5 or _is_white(e)) != white:
+                continue
+            x0, y0, x1, y1 = e["b"]
+            w, h = x1 - x0, y1 - y0
+            hands = min([float(np.hypot(p[0] - cx, p[1] - cy)) for p in e["k"] if p[2] > 0.25] or [999.0]) / d
+            on_body = x0 - 0.2 * w < cx < x1 + 0.2 * w and y0 - 0.22 * h < cy < y0 + 0.45 * h
+            if hands < 1.7 or on_body:
+                held.append((f, ti, min(hands, 1.9 if on_body else 9.0)))
+    if not held:
+        return None
+    last = max(q[0] for q in held)
+    score: dict[int, float] = {}
+    for f, ti, m in held:
+        if last - f <= 45:
+            score[ti] = score.get(ti, 0) + (2 - m) * float(np.exp(-(last - f) / 30))
+    return last, tracks[max(score, key=lambda t: score[t])]
+
+
+def _votes(track: dict, at: int, reads: np.ndarray) -> dict[str, float]:
+    """Votes per number. Clear reads, and reads close to the shot, count far more than guesses."""
+    out = dict.fromkeys(NUMBERS, 0.0)
+    for f, e in zip(track["f"], track["e"]):
+        if e["i"] < 0 or reads[e["i"]][0] < 0.5:
+            continue
+        p = reads[e["i"]]
+        near = float(np.exp(-abs(f - at) / 90))
+        for z in NUMBERS:
+            tens = 10 if len(z) == 1 else int(z[0])
+            out[z] += near * float(p[0] * p[1 + tens] * p[12 + int(z[-1])]) ** 2
+    return {z: round(v, 3) for z, v in out.items() if v > 0.01}
+
+
+def read_basket(models: Models, film: Path, t_event: float) -> dict:
+    """What the film shows for the basket at `t_event`, for a shooter in white and one in dark."""
+    start = max(0.0, t_event - BEFORE_S)
+    at = round((t_event - start) * FPS)
+    finds: dict[int, list] = {}
+    people: list[tuple[int, list[dict]]] = []
+    crops: list[np.ndarray] = []
+    for i, im in enumerate(film_frames(film, start, t_event - start + AFTER_S)):
+        near = at - 205 <= i <= at - 10
+        if near:
+            finds[i] = models.ball_and_rim(im)
+        if i % 5 == 0 or (near and i % 5 == 2):
+            people.append((i, [e for p in models.players(im) if (e := _describe(im, p, crops))]))
+    out: dict = {"reader": READER, "t": t_event, "white": None, "dark": None}
+    shot = _ball_path(finds, at)
+    if not shot:
+        return out
+    make, path = shot
+    out["make"] = round(start + make / FPS, 2)
+    tracks = _tracks(people)
+    reads = models.read_numbers(crops)
+    for color in ("white", "dark"):
+        s = _shooter(make, path, tracks, color == "white")
+        if s:
+            out[color] = {"let_go": round(start + s[0] / FPS, 2), "votes": _votes(s[1], s[0], reads)}
+    return out
+
+
+# ---------- running it ----------
+
+def coreml_ok(film: Path, t: float) -> bool:
+    """Whether the Mac's graphics chip gives the same answers as the processor, and faster."""
+    if "CoreMLExecutionProvider" not in ort.get_available_providers():
+        return False
+    im = next(film_frames(film, t, 0.2), None)
+    if im is None:
+        return False
+    cpu, gpu = Models(), Models(coreml=True)
+    took = []
+    for m in (cpu, gpu):
+        m.ball_and_rim(im), m.players(im)  # the first run includes setup time
+        t0 = time.time()
+        ball, people = m.ball_and_rim(im), m.players(im)
+        took.append((time.time() - t0, [b[:4] for b in ball if b[4] > 0.3] + [p["b"] for p in people]))
+    (a_s, a), (b_s, b) = took
+    same = sum(any(max(abs(p - q) for p, q in zip(x, y)) < 6 for y in b) for x in a)
+    print(f"processor {a_s:.2f} s, graphics chip {b_s:.2f} s a frame, {same} of {len(a)} finds agree", flush=True)
+    return bool(a) and same >= 0.9 * len(a) and len(b) <= 1.15 * len(a) + 1 and b_s < a_s
+
+
+def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=True)) -> None:
+    job = json.loads(Path(argv[0]).read_text())
+    film = Path(job["film"])
+    if job.get("check_coreml"):
+        ok = coreml_ok(film, float(job["check_coreml"]))
+        Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
+        return
+    models = Models(coreml=bool(job.get("coreml")))
+    for b in job["baskets"]:
+        out = Path(b["out"])
+        if out.exists():
+            continue
+        t0 = time.time()
+        r = read_basket(models, film, float(b["t"]))
+        tmp = out.with_suffix(".tmp")
+        tmp.write_text(json.dumps(r))
+        os.replace(tmp, out)
+        log(f"read the basket at {b['t']} in {time.time() - t0:.0f} s")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

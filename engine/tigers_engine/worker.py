@@ -5,6 +5,7 @@ thumbnails go to Supabase Storage.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -18,6 +19,7 @@ from supabase import Client, create_client
 
 from . import __version__
 from .config import Config
+from .picks import READER, pick_number, white_side
 from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
 from .video import VIDEO_EXT, cut_clip, probe, thumbnail
 
@@ -95,11 +97,13 @@ class Engine:
 
     # ---------- jobs ----------
 
-    def next_job(self) -> dict | None:
-        rows = (
+    def next_job(self, quick_only: bool = False) -> dict | None:
+        """The oldest queued job. Reading scorers takes hours, so everything else goes ahead of it."""
+        queued = (
             self.db.table("engine_jobs").select("*").eq("team_id", self.cfg.team_id).eq("status", "queued")
-            .order("created_at").limit(1).execute().data
+            .order("created_at").execute().data
         )
+        rows = [r for r in queued if r["kind"] != "read_scorers"] or ([] if quick_only else queued)
         if not rows:
             return None
         job = rows[0]
@@ -127,6 +131,8 @@ class Engine:
                 msg = self.cut_clips(job)
             elif job["kind"] == "find_makes":
                 msg = self.find_makes(job)
+            elif job["kind"] == "read_scorers":
+                msg = self.read_scorers(job)
             else:
                 msg = f"Job kind {job['kind']} is not built yet."
             self.db.table("engine_jobs").update(
@@ -135,7 +141,7 @@ class Engine:
             log.exception("Job %s failed", job["id"])
             self.db.table("engine_jobs").update(
                 {"status": "error", "message": str(e)[:500], "finished_at": now()}).eq("id", job["id"]).execute()
-            if job.get("game_id"):
+            if job.get("game_id") and job["kind"] != "read_scorers":  # its clips are fine
                 self.db.table("games").update({"film_status": "error", "film_message": str(e)[:300]}).eq("id", job["game_id"]).execute()
         finally:
             if awake:
@@ -288,6 +294,120 @@ class Engine:
         log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
         return msg
 
+    def read_scorers(self, job: dict) -> str:
+        """Read who made each basket off the jerseys in the film. Runs for hours, one basket at a time,
+        in its own process; other jobs still run meanwhile, and a restart carries on where it stopped."""
+        film = self._film(job)
+        if not film:
+            return "Game has no Mac film linked."
+        game, f, src = film
+        found = (self.db.table("events").select("id, side, points, t_event_s, confirmed_at, extra")
+                 .eq("game_id", game["id"]).eq("source", "auto").order("t_event_s").execute().data)
+        todo = [e for e in found if wants_reading(e)]
+        if not todo:
+            return "Nothing new to read: every basket from the field has a scorer or was read already."
+
+        work = self.cfg.work / "scorers" / game["id"]
+        work.mkdir(parents=True, exist_ok=True)
+        outs = {e["id"]: work / f"{e['id']}-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
+        log.info("Reading scorers for %d baskets in %s", len(todo), src.name)
+        task = {"film": str(src), "baskets": [{"t": float(e["t_event_s"]), "out": str(outs[e["id"]])} for e in todo]}
+        coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
+        ok = self._run_reader({**task, "coreml": coreml}, work, job, list(outs.values()))
+        if not ok and coreml:
+            log.warning("The reader stopped on the graphics chip; carrying on with the processor")
+            self._coreml_file().write_text(json.dumps({"coreml": False, "version": __version__}))
+            ok = self._run_reader({**task, "coreml": False}, work, job, list(outs.values()))
+        reads = {i: json.loads(p.read_text()) for i, p in outs.items() if p.exists()}
+        if not ok and len(reads) < len(todo):
+            raise RuntimeError(f"The scorer reader stopped after {len(reads)} of {len(todo)} baskets. "
+                               f"Press Read scorers again to carry on; see the engine log on {self.cfg.host}.")
+
+        home = "opp" if game.get("location") == "away" else "us"
+        white = white_side([(e["side"], reads[e["id"]]) for e in todo], home)
+        rosters = self._rosters(game)
+        named = sure = 0
+        for e in todo:
+            who, certain = pick_number(reads[e["id"]]["white" if white == e["side"] else "dark"], rosters.get(e["side"]))
+            # The coach may have been confirming baskets all this time: take the event as it is now.
+            fresh = self.db.table("events").select("extra, confirmed_at").eq("id", e["id"]).execute().data
+            if not fresh or fresh[0]["confirmed_at"]:
+                continue
+            extra = {k: v for k, v in (fresh[0]["extra"] or {}).items() if k not in ("film_jersey", "film_sure")}
+            extra["film_reader"] = READER
+            if who:
+                extra.update(film_jersey=who, film_sure=certain)
+                named += 1
+                sure += certain
+            self.db.table("events").update({"extra": extra}).eq("id", e["id"]).is_("confirmed_at", "null").execute()
+        shutil.rmtree(work, ignore_errors=True)
+        msg = f"Read the film for {len(todo)} baskets: sure of {sure}, best guess on {named - sure}, no number on {len(todo) - named}."
+        log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
+        return msg
+
+    def _rosters(self, game: dict) -> dict[str, set[str]]:
+        """Jersey numbers for each side that has a real list of players: this game's box score, or for the
+        opponent the roster the coach typed in."""
+        out: dict[str, set[str]] = {}
+        for r in (self.db.table("player_game_stats").select("side, jersey_number").eq("game_id", game["id"])
+                  .eq("is_team_total", False).execute().data):
+            if r["jersey_number"]:
+                out.setdefault(r["side"], set()).add(str(r["jersey_number"]).strip())
+        if len(out.get("opp", ())) < 5:
+            out["opp"] = {str(r["jersey_number"]).strip() for r in (
+                self.db.table("players").select("jersey_number").eq("team_id", self.cfg.team_id).eq("is_opponent", True)
+                .eq("season", game["season"]).eq("opponent_name", game["opponent"]).execute().data)}
+        return {side: nums for side, nums in out.items() if len(nums) >= 5}
+
+    def _coreml_file(self) -> Path:
+        return self.cfg.work / "scorers" / "graphics-chip.json"
+
+    def _use_coreml(self, src: Path, t: float, work: Path) -> bool:
+        """Try the graphics chip once per engine version, in a process of its own."""
+        saved = self._coreml_file()
+        try:
+            d = json.loads(saved.read_text())
+            if d.get("version") == __version__:
+                return bool(d["coreml"])
+        except (OSError, ValueError, KeyError):
+            pass
+        answer, spec = work / "check.answer", work / "check.task"
+        answer.unlink(missing_ok=True)
+        spec.write_text(json.dumps({"film": str(src), "check_coreml": max(1.0, t - 3), "answer": str(answer)}))
+        try:
+            subprocess.run([sys.executable, "-m", "tigers_engine.scorers", str(spec)], timeout=900)
+            use = bool(json.loads(answer.read_text())["coreml"])
+        except (subprocess.TimeoutExpired, OSError, ValueError, KeyError):
+            use = False
+        log.info("Reading jerseys on the %s", "graphics chip" if use else "processor")
+        saved.write_text(json.dumps({"coreml": use, "version": __version__}))
+        return use
+
+    def _run_reader(self, task: dict, work: Path, job: dict, outs: list[Path]) -> bool:
+        spec = work / "read.task"
+        spec.write_text(json.dumps(task))
+        proc = subprocess.Popen([sys.executable, "-m", "tigers_engine.scorers", str(spec)])
+        shown = -1
+        try:
+            while proc.poll() is None:
+                time.sleep(self.cfg.poll_seconds)
+                done = sum(p.exists() for p in outs)
+                if done != shown:
+                    self.set_progress(job, done / len(outs))
+                    shown = done
+                try:
+                    self.heartbeat()
+                    self.scan_inbox()
+                    while quick := self.next_job(quick_only=True):
+                        self.run_job(quick)
+                except Exception as e:  # noqa: BLE001 - a Wi-Fi blip must not stop the reading
+                    log.warning("Couldn't check for other jobs (%s); still reading scorers", e)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait()
+        return proc.returncode == 0
+
     # ---------- loop ----------
 
     def tick(self) -> None:
@@ -318,6 +438,15 @@ class Engine:
             except Exception:  # noqa: BLE001 - network blips shouldn't kill the service
                 log.exception("Loop error; retrying")
             time.sleep(self.cfg.poll_seconds)
+
+
+def wants_reading(e: dict) -> bool:
+    """Baskets from the field with no scorer yet. A +1 is a free throw, a +4 is two scores in one clip,
+    and after a dark scoreboard we don't know when the shot was."""
+    x = e.get("extra") or {}
+    return (not e["confirmed_at"] and e.get("side") in ("us", "opp") and e.get("points") in (2, 3)
+            and e.get("t_event_s") is not None and not x.get("rejected")
+            and float(x.get("board_hidden_s") or 0) <= 4 and x.get("film_reader") != READER)
 
 
 def our_side(game: dict, home_final: int, away_final: int | None) -> str:

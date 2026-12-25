@@ -3,7 +3,7 @@ export type Game = {
   location: string | null; kind: string; our_score: number | null; opp_score: number | null; notes: string | null;
   film_status: "none" | "waiting" | "processing" | "ready" | "error";
   film_source: "mac" | "cloud" | "youtube" | null; film_file_id: string | null; film_url: string | null;
-  /** Scouting games only: who the scouted team (opponent) played. Missing until migration 20261225000000 is run. */
+  /** Scouting games only: who the scouted team (opponent) played. Missing until migration 20261225010000 is run. */
   other_team?: string | null;
   film_storage_path: string | null; film_duration_s: number | null; film_message: string | null;
 };
@@ -22,6 +22,10 @@ export type EventExtra = {
   scorer_key?: string; scorer_label?: string;
   /** Jersey number the scoreboard's PLYR panel showed for this basket, and whether that player's points went up by exactly it. */
   board_jersey?: string; board_sure?: boolean;
+  /** Jersey number read off the shooter in the film, whether the read is clear enough to fill in by itself, and which version of the reader looked. */
+  film_jersey?: string; film_sure?: boolean; film_reader?: number;
+  /** The coach took this scorer back, so it isn't filled in again by itself. */
+  no_autofill?: boolean;
   /** What the coach said happened. ft_pair is the older name for ft_2of2. */
   play?: Play; ft_pair?: boolean;
   /** Coach said this clip is not a basket. Kept so it can be put back. */

@@ -45,7 +45,7 @@ export async function createGame(formData: FormData) {
     notes: String(formData.get("notes") ?? "") || null,
   }).select("id").single();
   if (error) throw new Error(/other_team/.test(error.message)
-    ? "Scouting games need migration 20261225000000_scouting_games.sql: run it in the Supabase SQL Editor, then try again." : error.message);
+    ? "Scouting games need migration 20261225010000_scouting_games.sql: run it in the Supabase SQL Editor, then try again." : error.message);
   revalidatePath("/");
   redirect(`/games/${data.id}`);
 }
