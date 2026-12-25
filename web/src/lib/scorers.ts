@@ -103,3 +103,19 @@ export function suggest(e: ClipEvent, scorers: Scorer[], left: ReturnType<typeof
   const only = likely.length === 1 ? likely[0] : side.length === 1 ? side[0] : undefined;
   return { likely, rest, best: only };
 }
+
+/**
+ * Some scoreboards' quarter can't always be read (a lone "1" is thin). Fill the gaps from the baskets
+ * around them: between two of the same quarter, or before the first one in the 2nd.
+ */
+export function fillPeriods(events: ClipEvent[]): ClipEvent[] {
+  const at = (e: ClipEvent) => e.t_event_s ?? e.t_start_s;
+  const known = events.filter((e) => e.source === "auto" && e.period != null).sort((a, b) => at(a) - at(b));
+  return events.map((e) => {
+    if (e.source !== "auto" || e.period != null) return e;
+    const before = known.filter((k) => at(k) <= at(e)).pop()?.period;
+    const after = known.find((k) => at(k) > at(e))?.period;
+    const period = before != null && before === after ? before : before == null && after === 2 ? 1 : null;
+    return { ...e, period };
+  });
+}
