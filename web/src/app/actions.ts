@@ -27,18 +27,25 @@ export async function createGame(formData: FormData) {
   const { supabase, team } = await coach();
   const date = String(formData.get("game_date"));
   const score = (k: string) => { const v = String(formData.get(k) ?? "").trim(); return v === "" ? null : Number(v); };
+  const kind = String(formData.get("kind") || "game");
+  const scouting = kind === "scouting";
+  // The form asks where the scouted team played; like every game, the saved location is the other side's.
+  const where = String(formData.get("location") || "home");
+  const location = scouting ? ({ home: "away", away: "home" }[where] ?? where) : where;
   const { data, error } = await supabase.from("games").insert({
     team_id: team.id,
     season: seasonFor(date),
     game_date: date,
     opponent: String(formData.get("opponent")).trim(),
-    location: String(formData.get("location") || "home"),
-    kind: String(formData.get("kind") || "game"),
+    location,
+    kind,
+    ...(scouting ? { other_team: String(formData.get("other_team") ?? "").trim() || null } : {}),
     our_score: score("our_score"),
     opp_score: score("opp_score"),
     notes: String(formData.get("notes") ?? "") || null,
   }).select("id").single();
-  if (error) throw new Error(error.message);
+  if (error) throw new Error(/other_team/.test(error.message)
+    ? "Scouting games need migration 20261225000000_scouting_games.sql: run it in the Supabase SQL Editor, then try again." : error.message);
   revalidatePath("/");
   redirect(`/games/${data.id}`);
 }

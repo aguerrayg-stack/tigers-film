@@ -1,4 +1,4 @@
-import type { ClipEvent, Play, StatLine } from "./types";
+import type { ClipEvent, OppPlayer, Play, StatLine } from "./types";
 
 /** Someone who can be credited with a basket: a Tally line, or the whole opponent when it was tracked team-only. */
 export type Scorer = {
@@ -10,7 +10,7 @@ export function scorerKey(l: Pick<StatLine, "side" | "jersey_number" | "name">) 
   return `${l.side}:${l.jersey_number ?? ""}:${(l.name ?? "").toLowerCase()}`;
 }
 
-export function scorersFrom(stats: StatLine[], opponent: string): Scorer[] {
+export function scorersFrom(stats: StatLine[], opponent: string, oppRoster: OppPlayer[] = []): Scorer[] {
   const out: Scorer[] = [];
   for (const l of stats) {
     if (l.is_team_total) continue;
@@ -23,7 +23,18 @@ export function scorersFrom(stats: StatLine[], opponent: string): Scorer[] {
   if (!out.some((s) => s.side === "opp")) {
     out.push({ key: "opp:team", side: "opp", label: opponent, jersey: null, name: null, fg2: 0, fg3: 0, ft: 0 });
   }
+  for (const p of [...oppRoster].sort((a, b) => Number(a.jersey_number) - Number(b.jersey_number))) {
+    if (out.some((s) => s.side === "opp" && s.jersey === p.jersey_number)) continue;
+    out.push(scorerByNumber("opp", p.jersey_number, p.name));
+  }
   return out;
+}
+
+/** Someone known only by jersey number (and maybe a name), with no Tally makes to hand out. */
+export function scorerByNumber(side: "us" | "opp", jersey: string, name: string | null = null): Scorer {
+  const known = name && name !== `#${jersey}` ? name : null;
+  return { key: scorerKey({ side, jersey_number: jersey, name: known }), side, label: `#${jersey}${known ? ` ${known}` : ""}`,
+    jersey, name: known, fg2: 0, fg3: 0, ft: 0 };
 }
 
 /** The plays a score change of this size can be, default first. */

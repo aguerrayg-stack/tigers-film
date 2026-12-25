@@ -36,7 +36,8 @@ export default async function Home() {
   const wins = played.filter((g) => g.our_score! > g.opp_score!).length;
   const losses = played.filter((g) => g.our_score! < g.opp_score!).length;
   const totalClips = (games ?? []).reduce((n, g) => n + ((g.events as unknown as { count: number }[])[0]?.count ?? 0), 0);
-  const withTally = (games ?? []).filter((g) => ((g.player_game_stats as unknown as { count: number }[])[0]?.count ?? 0) > 0).length;
+  const ourGames = (games ?? []).filter((g) => g.kind !== "scouting");
+  const withTally = ourGames.filter((g) => ((g.player_game_stats as unknown as { count: number }[])[0]?.count ?? 0) > 0).length;
 
   return (
     <div className="space-y-6">
@@ -51,8 +52,8 @@ export default async function Home() {
       {!!games?.length && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Record" value={`${wins}-${losses}`} accent />
-          <Stat label="Games" value={String(games.length)} />
-          <Stat label="With Tally" value={`${withTally}/${games.length}`} />
+          <Stat label="Games" value={String(ourGames.length)} />
+          <Stat label="With Tally" value={`${withTally}/${ourGames.length}`} />
           <Stat label="Clips" value={String(totalClips)} />
         </div>
       )}
@@ -65,8 +66,9 @@ export default async function Home() {
       )}
       <ul className="space-y-2">
         {games?.map((g) => {
+          const scouting = g.kind === "scouting";
           const has = g.our_score != null && g.opp_score != null;
-          const wl = has ? (g.our_score! > g.opp_score! ? "W" : g.our_score! < g.opp_score! ? "L" : "T") : null;
+          const wl = has && !scouting ? (g.our_score! > g.opp_score! ? "W" : g.our_score! < g.opp_score! ? "L" : "T") : null;
           const clips = (g.events as unknown as { count: number }[])[0]?.count ?? 0;
           const hasTally = ((g.player_game_stats as unknown as { count: number }[])[0]?.count ?? 0) > 0;
           return (
@@ -77,10 +79,10 @@ export default async function Home() {
                   {wl ?? "–"}
                 </span>
                 <span className="min-w-0">
-                  <span className="block font-semibold group-hover:text-accent">{g.location === "away" ? "@ " : "vs "}{g.opponent}</span>
+                  <span className="block font-semibold group-hover:text-accent">{scouting ? `Scout: ${g.opponent}` : `${g.location === "away" ? "@ " : "vs "}${g.opponent}`}</span>
                   <span className="block font-mono text-xs text-white/50">{g.game_date}</span>
                 </span>
-                {has && <span className="font-mono text-lg tabular-nums">{g.our_score}-{g.opp_score}</span>}
+                {has && <span className="font-mono text-lg tabular-nums">{scouting ? `${g.opp_score}-${g.our_score}` : `${g.our_score}-${g.opp_score}`}</span>}
                 {g.kind !== "game" && <span className="chip">{g.kind}</span>}
                 <span className="ml-auto flex flex-wrap gap-1.5">
                   <span className={`chip ${hasTally ? "border-win/30 text-win" : ""}`}>{hasTally ? "Tally ✓" : "No Tally"}</span>

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSession } from "@/lib/supabase/server";
-import type { ClipEvent, EngineFile, EngineJob, Game, StatLine } from "@/lib/types";
+import type { ClipEvent, EngineFile, EngineJob, Game, OppPlayer, StatLine } from "@/lib/types";
+import type { TagRow } from "@/lib/playTags";
 import { deleteGame } from "../../actions";
 import FilmPanel from "@/components/FilmPanel";
 import TallyImport from "@/components/TallyImport";
@@ -10,11 +11,13 @@ import ClipBoard from "@/components/ClipBoard";
 import Lineups from "@/components/Lineups";
 import MadeBaskets from "@/components/MadeBaskets";
 import GameShotsSection from "@/components/GameShotsSection";
+import OpponentRoster from "@/components/OpponentRoster";
+import PlayTypes from "@/components/PlayTypes";
 import type { TallyReport } from "@/lib/tally";
 import type { TallyEventRow } from "@/lib/tallyMatch";
 
 const TABS = [
-  ["overview", "Overview"], ["film", "Film & clips"], ["box", "Box score"], ["shots", "Shot chart"],
+  ["overview", "Overview"], ["plays", "Play types"], ["film", "Film & clips"], ["box", "Box score"], ["shots", "Shot chart"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -25,7 +28,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
 
-  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }, { data: jobs }, { data: tallyPlays }, { data: hudlMakes }] =
+  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }, { data: jobs }, { data: tallyPlays }, { data: hudlMakes }, { data: tagRows }] =
     await Promise.all([
       supabase.from("games").select("*").eq("id", id).maybeSingle(),
       supabase.from("player_game_stats").select("*").eq("game_id", id),
@@ -37,11 +40,17 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
       supabase.from("engine_jobs").select("id, kind, status, progress, message, created_at").eq("game_id", id).eq("kind", "find_makes")
         .order("created_at", { ascending: false }).limit(1),
       // Missing until migration 20261218050000 is run; the page works without it.
-      supabase.from("tally_events").select("source_id, seq, tapped_at, side, jersey, player_name, type, period, x, y").eq("game_id", id).order("seq"),
+      supabase.from("tally_events").select("source_id, seq, tapped_at, side, jersey, player_name, type, period, x, y, clock_s, extra").eq("game_id", id).order("seq"),
       supabase.from("shots").select("jersey, points").eq("game_id", id).eq("source", "hudl").eq("side", "us").eq("made", true),
+      supabase.from("event_tags").select("event_id, tag, value, source, events!inner(game_id)").eq("events.game_id", id),
     ]);
   if (!game) notFound();
   const g = game as Game;
+  // Scouting film: "opp" is the team being scouted and "us" is whoever they played.
+  const scouting = g.kind === "scouting";
+  const { data: oppPlayers } = await supabase.from("players").select("id, jersey_number, name")
+    .eq("team_id", team.id).eq("season", g.season).eq("is_opponent", true).eq("opponent_name", g.opponent);
+  const oppRoster = ((oppPlayers ?? []) as OppPlayer[]).sort((a, b) => Number(a.jersey_number) - Number(b.jersey_number));
   const lastBox = (imports ?? []).find((i) => i.kind === "box_csv");
   const { data: boxImport } = lastBox && tab === "box"
     ? await supabase.from("tally_imports").select("raw").eq("id", lastBox.id).single()
@@ -52,13 +61,14 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const all = (events ?? []) as ClipEvent[];
   const auto = all.filter((e) => e.source === "auto");
   const coachClips = all.filter((e) => e.source !== "auto");
-  const ourName = team.short_name || team.name;
+  const ourName = scouting ? g.other_team || "Other team" : team.short_name || team.name;
   const hasFilm = !!g.film_source;
   const hasTally = lines.length > 0;
-  const setupDone = hasFilm && hasTally;
+  const setupDone = hasFilm && (hasTally || scouting);
   const href = (t: Tab) => (t === "overview" ? `/games/${g.id}` : `/games/${g.id}?tab=${t}`);
 
   const filmPanel = <FilmPanel game={g} files={(files ?? []) as EngineFile[]} beats={beats ?? []} isCoach={isCoach} />;
+  const rosterPanel = <OpponentRoster game={g} players={oppRoster} isCoach={isCoach} />;
   const tallyPanel = <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />;
 
   return (
@@ -66,10 +76,13 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <Link href="/" className="eyebrow hover:underline">← Games</Link>
-          <h1 className="text-3xl font-bold">{g.location === "away" ? "@ " : "vs "}{g.opponent}</h1>
-          <p className="font-mono text-sm text-white/55">{g.game_date}{g.kind !== "game" ? ` · ${g.kind}` : ""}</p>
+          <h1 className="text-3xl font-bold">{scouting ? <>{g.opponent} <span className="font-normal text-white/50">vs {ourName}</span></> : <>{g.location === "away" ? "@ " : "vs "}{g.opponent}</>}</h1>
+          <p className="font-mono text-sm text-white/55">{g.game_date}{g.kind !== "game" ? ` · ${scouting ? "scouting film" : g.kind}` : ""}</p>
         </div>
-        {g.our_score != null && g.opp_score != null && (
+        {scouting && g.our_score != null && g.opp_score != null && (
+          <span className="rounded-lg bg-white/5 px-3 py-1 font-mono text-xl font-bold tabular-nums">{g.opp_score}-{g.our_score}</span>
+        )}
+        {!scouting && g.our_score != null && g.opp_score != null && (
           <span className={`rounded-lg px-3 py-1 font-mono text-xl font-bold tabular-nums ${
             g.our_score > g.opp_score ? "bg-win/15 text-win" : g.our_score < g.opp_score ? "bg-loss/15 text-loss" : "bg-white/5"}`}>
             {g.our_score > g.opp_score ? "W" : g.our_score < g.opp_score ? "L" : "T"} {g.our_score}-{g.opp_score}
@@ -99,22 +112,30 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
           {setupDone ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel/60 px-4 py-2.5 text-sm">
               <span className="chip border-win/30 text-win">Film ✓</span>
-              <span className="chip border-win/30 text-win">Tally ✓</span>
+              {hasTally && <span className="chip border-win/30 text-win">Tally ✓</span>}
               <span className="muted">{coachClips.length} coach clips · {auto.length} made baskets found</span>
-              <Link href={href("film")} className="ml-auto text-accent hover:underline">Manage film &amp; Tally →</Link>
+              <Link href={href("film")} className="ml-auto text-accent hover:underline">{scouting ? "Manage film" : "Manage film & Tally"} →</Link>
             </div>
           ) : (
-            <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{tallyPanel}</div>
+            <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{scouting ? rosterPanel : tallyPanel}</div>
           )}
           {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
           <MadeBaskets game={g} events={auto} stats={lines} job={(jobs?.[0] ?? null) as EngineJob | null}
-            ourName={ourName} isCoach={isCoach} plays={(tallyPlays ?? []) as TallyEventRow[]} hudl={hudlMakes ?? []} />
+            ourName={ourName} isCoach={isCoach} plays={(tallyPlays ?? []) as TallyEventRow[]} hudl={hudlMakes ?? []}
+            oppRoster={oppRoster} tagRows={(tagRows ?? []) as TagRow[]} />
+          {scouting && setupDone && rosterPanel}
         </>
+      )}
+
+      {tab === "plays" && (
+        <PlayTypes game={g} events={auto} plays={(tallyPlays ?? []) as TallyEventRow[]} tagRows={(tagRows ?? []) as TagRow[]}
+          ourName={ourName} isCoach={isCoach} />
       )}
 
       {tab === "film" && (
         <>
-          <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{tallyPanel}</div>
+          <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{scouting ? rosterPanel : tallyPanel}</div>
+          {scouting ? tallyPanel : rosterPanel}
           <ClipBoard game={g} events={coachClips} playlists={playlists ?? []} isCoach={isCoach} />
         </>
       )}

@@ -67,7 +67,7 @@ export default function BoxScore({ game, stats }: { game: Game; stats: StatLine[
           Tally points ({usPts}{opp.length ? `-${oppPts}` : ""}) don&apos;t match the final score ({game.our_score}-{game.opp_score}). Check the Tally before sharing.
         </p>
       )}
-      <Table title="Tigers" rows={us} />
+      <Table title={game.kind === "scouting" ? game.other_team || "Other team" : "Tigers"} rows={us} />
       {opp.length > 0 && <Table title={game.opponent} rows={opp} />}
     </section>
   );

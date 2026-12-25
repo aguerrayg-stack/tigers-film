@@ -3,6 +3,8 @@ export type Game = {
   location: string | null; kind: string; our_score: number | null; opp_score: number | null; notes: string | null;
   film_status: "none" | "waiting" | "processing" | "ready" | "error";
   film_source: "mac" | "cloud" | "youtube" | null; film_file_id: string | null; film_url: string | null;
+  /** Scouting games only: who the scouted team (opponent) played. Missing until migration 20261225000000 is run. */
+  other_team?: string | null;
   film_storage_path: string | null; film_duration_s: number | null; film_message: string | null;
 };
 
@@ -32,6 +34,9 @@ export type EngineFile = {
   id: string; host: string; file_name: string; size_bytes: number | null; duration_s: number | null;
   width: number | null; height: number | null; thumb_path: string | null; seen_at: string; missing: boolean;
 };
+
+/** A player on another team's roster. */
+export type OppPlayer = { id: string; jersey_number: string; name: string };
 
 export type StatLine = {
   id: string; side: "us" | "opp"; jersey_number: string | null; name: string | null; is_team_total: boolean;

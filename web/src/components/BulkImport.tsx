@@ -8,7 +8,7 @@ import { seasonFor } from "@/lib/season";
 import { FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCsv, sideTotals, toStatRows, type ParsedRow, type StatField, type TallyReport } from "@/lib/tally";
 import { dateFromFileName, gameFromMeta, saveBoxScore, saveHudlZones } from "@/lib/importTally";
 import { docFromHudlZones, isHudlZonesJson, readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
-import { isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
+import { flipTallyGame, isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
 import { saveHudlShots, saveTallyPlays, saveTallyShots } from "@/lib/importShots";
 
 const OUR_NAMES = ["mercedes", "tigers"];
@@ -16,7 +16,7 @@ const OUR_NAMES = ["mercedes", "tigers"];
 /** A file we recognise but don't import yet; listed as skipped rather than as a problem. */
 class NotYet extends Error {}
 
-export type ExistingGame = { id: string; team_id: string; season: string; game_date: string; opponent: string; our_score: number | null; has_tally: boolean };
+export type ExistingGame = { id: string; team_id: string; season: string; game_date: string; opponent: string; our_score: number | null; kind: string; has_tally: boolean };
 
 /** Which team's stats a file holds. Hudl often exports one team per file. */
 type Teams = "both" | "us" | "opp";
@@ -59,7 +59,9 @@ function fromFileName(name: string) {
  * date is NOT matched automatically (it could be the other game of a tournament day, and its
  * box score would be replaced); the row offers it in the Game list instead.
  */
-function matchGame(games: ExistingGame[], date: string, opponent: string) {
+function matchGame(all: ExistingGame[], date: string, opponent: string, scouting = false) {
+  // Scouting film is two other teams, so it never takes one of our games' files or the other way round.
+  const games = all.filter((g) => (g.kind === "scouting") === scouting);
   if (!date) {
     // Hudl files have no date: use the opponent when only one game was against them.
     const vs = games.filter((g) => sameTeam(g.opponent, opponent));
@@ -125,7 +127,17 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           for (const g of hist) {
             const key = `tally-history:${g.id}`;
             const label = `Tiger Tally shot spots · ${g.ourTeam} vs ${g.opponent}`;
-            if (g.scouting) { next.push({ ...base, key, kind: "locs", locs: g, date: g.date, opponent: g.opponent, teams: "both", status: "skip", note: `${label} · scouting game, not imported` }); continue; }
+            if (g.scouting) {
+              // The Tally's own team is the one being scouted, which is the "opponent" here, unless the
+              // game in the app is set up the other way round.
+              const asIs = matchGame(games, g.date, g.opponent, true);
+              const s = asIs ? g : flipTallyGame(g);
+              const hit = asIs ?? matchGame(games, s.date, s.opponent, true);
+              next.push({ ...base, key, kind: "locs", locs: s, date: s.date, opponent: hit?.opponent ?? s.opponent, teams: "both", gameId: hit?.id ?? "new",
+                location: s.venue === "away" ? "away" : s.venue === "neutral" ? "neutral" : "home", status: hit ? "ready" : "skip",
+                note: `Scouting: ${s.opponent} vs ${s.ourTeam} · ${s.shots.length} spots${hit ? "" : " · skipped, press undo to add it as a scouting game"}` });
+              continue;
+            }
             const hit = matchGame(games, g.date, g.opponent);
             const t = g.totals;
             const unloc = g.unlocated.us + g.unlocated.opp;
@@ -225,7 +237,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
     const n = { ...i, ...patch };
     if (patch.map !== undefined || patch.teams !== undefined) n.rows = rowsOf(n);
     if (patch.date !== undefined || patch.opponent !== undefined) {
-      n.gameId = matchGame(games, n.date, n.opponent)?.id ?? "new";
+      n.gameId = matchGame(games, n.date, n.opponent, !!n.locs?.scouting)?.id ?? "new";
       if (n.status === "error" && (n.rows.length || n.shots)) n.status = "ready";
     }
     return n;
@@ -242,14 +254,14 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
       update(it.key, { status: "saving" });
       try {
         let game = games.find((g) => g.id === it.gameId)
-          ?? games.find((g) => g.game_date === it.date && sameTeam(g.opponent, it.opponent));
+          ?? games.find((g) => g.game_date === it.date && sameTeam(g.opponent, it.opponent) && (g.kind === "scouting") === !!it.locs?.scouting);
         if (it.kind === "shots") {
           const side = it.teams === "opp" ? "opp" : "us";
           if (!game) {
             // A game only Hudl has: create it so its shot chart has a home.
             const { data, error } = await supabase.from("games").insert({
               team_id: teamId, season: seasonFor(it.date), game_date: it.date, opponent: it.opponent, location: it.location, kind: "game",
-            }).select("id, team_id, season, game_date, opponent, our_score").single();
+            }).select("id, team_id, season, game_date, opponent, our_score, kind").single();
             if (error) throw error;
             game = { ...data, has_tally: false };
             games.push(game);
@@ -269,8 +281,9 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
         if (!game && it.kind === "locs") {
           // A game only the Tally app tracked: create it so its shots have a home.
           const { data, error } = await supabase.from("games").insert({
-            team_id: teamId, season: seasonFor(it.date), game_date: it.date, opponent: it.opponent, location: it.location, kind: "game",
-          }).select("id, team_id, season, game_date, opponent, our_score").single();
+            team_id: teamId, season: seasonFor(it.date), game_date: it.date, opponent: it.opponent, location: it.location,
+            ...(it.locs!.scouting ? { kind: "scouting", other_team: it.locs!.ourTeam } : { kind: "game" }),
+          }).select("id, team_id, season, game_date, opponent, our_score, kind").single();
           if (error) throw error;
           game = { ...data, has_tally: false };
           games.push(game);
@@ -285,7 +298,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           const { data, error } = await supabase.from("games").insert({
             team_id: teamId, season: seasonFor(it.date), game_date: it.date, opponent: it.opponent,
             location: it.location, kind: "game",
-          }).select("id, team_id, season, game_date, opponent, our_score").single();
+          }).select("id, team_id, season, game_date, opponent, our_score, kind").single();
           if (error) throw error;
           game = { ...data, has_tally: false };
           games.push(game); // later files for the same game find it
@@ -307,7 +320,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
   // Existing games a row could belong to: the same date (another name for the opponent, e.g.
   // Tally's "Cc Miller" is Hudl's "Roy Miller"), or with no date, the same opponent.
   const candidates = (it: Item) => games.filter((x) => x.id === it.gameId
-    || (it.date ? x.game_date === it.date : !!it.opponent && sameTeam(x.opponent, it.opponent)));
+    || (x.kind === "scouting") === !!it.locs?.scouting && (it.date ? x.game_date === it.date : !!it.opponent && sameTeam(x.opponent, it.opponent)));
 
   return (
     <section className="card space-y-4">

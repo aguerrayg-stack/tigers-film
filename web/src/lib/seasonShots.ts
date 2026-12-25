@@ -9,18 +9,18 @@ export type SeasonEvent = ClipEvent & { shot_x: number | null; shot_y: number | 
 
 const GAME_COLS = "id, game_date, opponent, location, season, our_score, opp_score";
 
-/** Every box score line and confirmed made basket for a team's season, newest game first. */
+/** Every box score line and confirmed made basket for a team's season, newest game first. Scouting film is other teams' games, so it stays out. */
 export async function loadSeason(supabase: SupabaseClient, teamId: string, season: string) {
   const [{ data: seasons }, { data: lines }, { data: events }, shotRows] = await Promise.all([
     supabase.from("games").select("season").eq("team_id", teamId),
     supabase.from("player_game_stats").select(`*, games!inner(${GAME_COLS}, team_id)`)
-      .eq("games.team_id", teamId).eq("games.season", season),
+      .eq("games.team_id", teamId).eq("games.season", season).neq("games.kind", "scouting"),
     supabase.from("events").select(`*, games!inner(${GAME_COLS}, team_id)`)
-      .eq("games.team_id", teamId).eq("games.season", season)
+      .eq("games.team_id", teamId).eq("games.season", season).neq("games.kind", "scouting")
       .eq("type", "made_fg").not("confirmed_at", "is", null),
     // Located attempts (Tiger Tally app spots). Empty until the shots migration is run.
     allRows<SeasonShot>((from, to) => supabase.from("shots").select(`*, games!inner(${GAME_COLS}, team_id)`)
-      .eq("games.team_id", teamId).eq("games.season", season).order("id").range(from, to)),
+      .eq("games.team_id", teamId).eq("games.season", season).neq("games.kind", "scouting").order("id").range(from, to)),
   ]);
   const all = (lines ?? []) as SeasonLine[];
   all.sort((a, b) => b.games.game_date.localeCompare(a.games.game_date));
