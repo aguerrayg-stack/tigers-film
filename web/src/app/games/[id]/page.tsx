@@ -8,6 +8,7 @@ import TallyImport from "@/components/TallyImport";
 import BoxScore, { TeamCompare } from "@/components/BoxScore";
 import ClipBoard from "@/components/ClipBoard";
 import Lineups from "@/components/Lineups";
+import { fillPeriods } from "@/lib/scorers";
 import MadeBaskets from "@/components/MadeBaskets";
 import GameShotsSection from "@/components/GameShotsSection";
 import type { TallyReport } from "@/lib/tally";
@@ -49,7 +50,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const report = (boxImport?.raw && "sections" in boxImport.raw ? boxImport.raw : null) as TallyReport | null;
   const isCoach = role === "coach";
   const lines = (stats ?? []) as StatLine[];
-  const all = (events ?? []) as ClipEvent[];
+  const all = fillPeriods((events ?? []) as ClipEvent[]);
   const auto = all.filter((e) => e.source === "auto");
   const coachClips = all.filter((e) => e.source !== "auto");
   const ourName = team.short_name || team.name;
