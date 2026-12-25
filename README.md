@@ -29,6 +29,19 @@ The film has a picture of the gym's LED scoreboard in the bottom-left corner. Th
 
 Tested on Tigers at McAllen (12/10): 54 score changes, final 56-53, every quarter total matches the Tally.
 
+## Scorers from the film
+
+**Read scorers from film** (under Made baskets) has the Mac read who scored when neither the Tally nor the scoreboard says, mostly for opponents. For each basket from the field, `engine/tigers_engine/scorers.py` finds the ball and the rim in the seconds before the score changed, follows the ball back to the last player who held it, and reads that player's jersey number on every clear view.
+
+- Opponent baskets it is sure about are filled in (**Undo** takes one back for good). The rest, and all of ours, show as "Film: #12, best guess" for the coach to confirm.
+- Free throws, +4s and baskets after a dark scoreboard are skipped.
+- It takes a minute or two per basket, so it runs behind other jobs and picks up where it left off after a restart. It uses the Mac's graphics chip only if that gives the same answers as the processor.
+- If the box score lists at least 5 players for a side, only their numbers count.
+
+Opponent field goals named correctly: Weslaco High 24 of 30 (a game it had never seen; 18 of 18 when sure), Weslaco East 6 of 10 (3 of 4 when sure).
+
+The models are in `engine/tigers_engine/models`: `ball` and `numbers` were trained for this project, `pose` is Ultralytics YOLO11s-pose. All three build on Ultralytics YOLO11 (AGPL-3.0).
+
 ## Setup
 
 ### 1. Supabase
@@ -57,7 +70,7 @@ pipx install ./engine
 tigers-engine setup            # Supabase URL, secret key, Team ID
 tigers-engine install-service  # starts now and at every login
 ```
-Update the engine later with `uv tool install --force "git+https://github.com/aguerrayg-stack/tigers-film#subdirectory=engine"` and then `tigers-engine install-service` again to restart it.
+Update the engine later with `uv tool install --force --refresh "git+https://github.com/aguerrayg-stack/tigers-film#subdirectory=engine"` and then `tigers-engine install-service` again to restart it.
 The secret key stays in `~/.tigers-film/engine.env` (readable only by you) and is never put in the app. Log: `~/.tigers-film/logs/engine.log`. On Apple Silicon the engine uses the Mac's hardware H.264 encoder.
 
 ## Local development

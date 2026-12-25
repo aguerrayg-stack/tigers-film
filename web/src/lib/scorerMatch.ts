@@ -5,14 +5,16 @@ import type { ClipEvent } from "./types";
 export type ScorerMatch = TallyMatch & {
   side: "us" | "opp";
   /** Where the scorer came from. */
-  by: "tally" | "scoreboard" | "both";
+  by: "tally" | "scoreboard" | "both" | "film";
 };
 
 /**
- * Who made each basket, from the two sources that know: the Tiger Tally's tap order, and the
- * scoreboard's PLYR panel in gyms that have one. When both name someone and they differ,
+ * Who made each basket, from the sources that know: the Tiger Tally's tap order, the
+ * scoreboard's PLYR panel in gyms that have one, and the jersey number read off the film. When both name someone and they differ,
  * the coach decides. A Tally that tracked the opponent as a team still says what kind of
- * basket it was, so the scoreboard's jersey number is combined with that.
+ * basket it was, so the scoreboard's jersey number is combined with that. The film only
+ * speaks up when the other two don't name anyone, and only fills in opponents by itself:
+ * on our own baskets its clear reads have been wrong too often.
  */
 export function matchScorers(events: ClipEvent[], plays: TallyEventRow[]): ScorerMatch[] {
   const tally = new Map([...matchTally(events, plays, "us"), ...matchTally(events, plays, "opp")].map((m) => [m.eventId, m]));
@@ -23,7 +25,17 @@ export function matchScorers(events: ClipEvent[], plays: TallyEventRow[]): Score
     const t = tally.get(e.id);
     const board = e.extra?.board_jersey ?? null;
     if (!board) {
-      if (t && (side === "us" || t.jersey)) out.push({ ...t, side, by: "tally" });
+      const film = e.extra?.film_jersey;
+      if (film && !t?.jersey) {
+        const known = t?.confident ? t : null;
+        const play = known?.play ?? playOf(e);
+        const sure = !!e.extra?.film_sure && side === "opp" && !play.startsWith("ft");
+        out.push({
+          eventId: e.id, side, jersey: film, name: null, by: "film", play, confident: sure,
+          basketAt: known?.basketAt ?? null, spot: known?.spot ?? null,
+          why: sure ? "The jersey was clear on film." : "Best guess from the film. Check the clip.",
+        });
+      } else if (t && (side === "us" || t.jersey)) out.push({ ...t, side, by: "tally" });
       continue;
     }
     if (t?.jersey && t.jersey !== board) {
