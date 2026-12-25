@@ -17,7 +17,7 @@ from pathlib import Path
 
 from supabase import Client, create_client
 
-from . import __version__
+from . import __version__, graphic
 from .config import Config
 from .picks import READER, pick_number, white_side
 from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
@@ -174,8 +174,10 @@ class Engine:
             self.set_progress(job, x * 0.5)
 
         log.info("Reading the scoreboard in %s", src.name)
+        name = None if game.get("scoreboard") else graphic.find_graphic(src, f.get("duration_s"))
         layouts = {"custom": Layout.from_json(game["scoreboard"])} if game.get("scoreboard") else LAYOUTS
-        board, tl = read_film(src, layouts, f.get("width") or 1920, f.get("height") or 1080, f.get("duration_s"), progress)
+        size = (f.get("width") or 1920, f.get("height") or 1080, f.get("duration_s"), progress)
+        board, tl = (name, graphic.read_film(src, name, *size)) if name else read_film(src, layouts, *size)
         log.info("Scoreboard layout %s, readable %.0f%%", board, tl.readable * 100)
         if tl.readable < 0.1 or not tl.changes:
             msg = "Couldn't read a scoreboard in this film, so no made baskets were found."
@@ -205,20 +207,23 @@ class Engine:
         for c in tl.changes:
             score[c.side] = c.after
             side = "us" if c.side == us else "opp"
-            if (side, round(c.t_first_after)) in kept_keys:
+            at = tl.basket_at(c)
+            if (side, round(at)) in kept_keys:
                 continue
-            start, end = clip_window(c)
+            start, end = clip_window(c, tl.lag)
             pts = c.points
             rows.append({
                 "game_id": game["id"], "type": "ft_made" if pts == 1 else "made_fg",
                 "title": None if 1 <= pts <= 3 else f"+{pts}: probably two scores",
-                "t_start_s": round(start, 2), "t_event_s": round(c.t_first_after, 2), "t_end_s": round(end, 2),
+                "t_start_s": round(start, 2), "t_event_s": round(at, 2), "t_end_s": round(end, 2),
                 "period": c.period, "side": side, "points": pts, "source": "auto", "confidence": confidence(c),
                 "clip_status": "pending",
                 "extra": {
                     **({} if tl.home_only else
                        {"score_us": score[us], "score_opp": score["away" if us == "home" else "home"]}),
                     "board_hidden_s": round(c.gap, 1),
+                    # Where the film reader should look for the shot, when the score came up late
+                    **({"make_between": [max(0.0, round(c.t_first_after - s, 1)) for s in (tl.lag[0], tl.lag[2])]} if tl.lag else {}),
                     **({"board_jersey": c.jersey, "board_sure": c.jersey_sure} if c.jersey else {}),
                 },
             })
@@ -311,7 +316,9 @@ class Engine:
         work.mkdir(parents=True, exist_ok=True)
         outs = {e["id"]: work / f"{e['id']}-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
         log.info("Reading scorers for %d baskets in %s", len(todo), src.name)
-        task = {"film": str(src), "baskets": [{"t": float(e["t_event_s"]), "out": str(outs[e["id"]])} for e in todo]}
+        task = {"film": str(src), "baskets": [
+            {"t": float(e["t_event_s"]), "between": (e["extra"] or {}).get("make_between"), "out": str(outs[e["id"]])}
+            for e in todo]}
         coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
         ok = self._run_reader({**task, "coreml": coreml}, work, job, list(outs.values()))
         if not ok and coreml:
@@ -335,6 +342,9 @@ class Engine:
                 continue
             extra = {k: v for k, v in (fresh[0]["extra"] or {}).items() if k not in ("film_jersey", "film_sure")}
             extra["film_reader"] = READER
+            # A new film's jerseys can fool the reader (Lopez's thin 5 read as 35), and on a streamed game
+            # it searches a longer stretch: without a roster to rule numbers out, leave it a suggestion.
+            certain = certain and (e["side"] in rosters or "make_between" not in extra)
             if who:
                 extra.update(film_jersey=who, film_sure=certain)
                 named += 1

@@ -16,7 +16,7 @@ import logging
 import platform
 import subprocess
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -118,6 +118,13 @@ class Timeline:
     changes: list[ScoreChange] = field(default_factory=list)
     readable: float = 0.0  # share of frames where both scores could be read
     home_only: bool = False  # the guest score isn't in the picture
+    # A broadcast's score graphic is updated by hand: the basket was between this many seconds before
+    # the change (longest, usual, shortest). None for a gym's own board, which follows within a second or two.
+    lag: tuple[float, float, float] | None = None
+
+    def basket_at(self, c: ScoreChange) -> float:
+        """About when the ball went in (for a gym's board, when the score went up)."""
+        return max(0.0, c.t_first_after - (self.lag[1] if self.lag else 0.0))
 
     def final(self) -> tuple[int, int]:
         h = [c.after for c in self.changes if c.side == "home"]
@@ -127,11 +134,11 @@ class Timeline:
 
 # ---------- reading frames ----------
 
-def frames(src: Path, layout: Layout, width: int, height: int) -> Iterator[np.ndarray]:
+def frames(src: Path, layout: Layout, width: int, height: int, flicker: bool = True) -> Iterator[np.ndarray]:
     """Yield the scoreboard crop (H x W x 3, uint8) at layout.fps from the film.
 
     lagfun keeps each pixel's recent peak, so LED digits that flicker between
-    video frames still come through lit."""
+    video frames still come through lit. Printed graphics (flicker=False) don't need it."""
     x, y, w, h = layout.crop
     scale = ""
     if (width, height) != (1920, 1080):
@@ -139,7 +146,7 @@ def frames(src: Path, layout: Layout, width: int, height: int) -> Iterator[np.nd
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
     if platform.system() == "Darwin":
         cmd += ["-hwaccel", "videotoolbox"]
-    cmd += ["-i", str(src), "-an", "-vf", f"{scale}crop={w}:{h}:{x}:{y},lagfun=decay=0.85,fps={layout.fps}",
+    cmd += ["-i", str(src), "-an", "-vf", f"{scale}crop={w}:{h}:{x}:{y},{'lagfun=decay=0.85,' if flicker else ''}fps={layout.fps}",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:"]
     size = w * h * 3
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
@@ -256,10 +263,18 @@ def build_timeline(levels: list[np.ndarray], fps: float, layout: Layout | None =
         home.append(read_score(d[0], d[1]))
         away.append(None if layout.home_only else read_score(d[2], d[3]))
         per.append(d[4] if d[4] not in (BLANK,) else None)
-    times = np.arange(len(levels)) / fps
-    tl = Timeline(times=times, home=home, away=away, period=per, home_only=layout.home_only)
-    tl.readable = float(np.mean([h is not None and (a is not None or layout.home_only)
-                                 for h, a in zip(home, away)])) if levels else 0.0
+    tl = timeline(home, away, per, fps, layout.home_only)
+    if levels and len(levels[0]) >= 10:
+        attach_scorers(tl.changes, player_runs(levels, fps))
+    return tl
+
+
+def timeline(home: list[int | None], away: list[int | None], per: list[int | None], fps: float,
+             home_only: bool = False) -> Timeline:
+    """Clean up the frame-by-frame readings and list every score change."""
+    times = np.arange(len(home)) / fps
+    tl = Timeline(times=times, home=home, away=away, period=per, home_only=home_only)
+    tl.readable = float(np.mean([h is not None and (a is not None or home_only) for h, a in zip(home, away)])) if home else 0.0
     for side, vals in (("home", home), ("away", away)):
         chain = _monotonic(_runs(vals))
         if chain and chain[0][0] != 0:
@@ -272,8 +287,6 @@ def build_timeline(levels: list[np.ndarray], fps: float, layout: Layout | None =
             first = next((i for i in range(a[2] + 1, b[1] + 1) if vals[i] == b[0]), b[1])
             tl.changes.append(ScoreChange(side, a[0], b[0], float(times[a[2]]), float(times[first]), _period_at(per, first)))
     tl.changes.sort(key=lambda c: c.t_first_after)
-    if levels and len(levels[0]) >= 10:
-        attach_scorers(tl.changes, player_runs(levels, fps))
     return tl
 
 
@@ -355,14 +368,21 @@ def read_film(src: Path, layouts: dict[str, Layout], width: int, height: int, du
 
 # ---------- clip windows ----------
 
-def clip_window(c: ScoreChange) -> tuple[float, float]:
+def clip_window(c: ScoreChange, lag: tuple[float, float, float] | None = None) -> tuple[float, float]:
     """Film seconds to clip for a score change.
 
     The scoreboard goes up a second or two after the ball goes in. Field goals get the
     possession before it. A +1 is a free throw, and the clip starts early enough to
     show the other attempt too, made or missed. When the board was hidden for a
     while, the clip widens to cover the gap (up to 30 s); after a very long dark
-    stretch it starts where the board went dark."""
+    stretch it starts where the board went dark.
+
+    With a late score graphic the whole window moves back, and is wider because the delay varies."""
+    if lag:
+        longest, usual, shortest = lag
+        moved = replace(c, t_last_before=max(0.0, c.t_last_before - usual), t_first_after=max(0.0, c.t_first_after - usual))
+        start, end = clip_window(moved)
+        return max(0.0, start - (longest - usual) / 2), max(end, c.t_first_after - shortest + 1)
     after = 3.0
     before = 15.0 if c.points == 1 else 10.0
     start = c.t_first_after - before

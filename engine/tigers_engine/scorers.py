@@ -29,7 +29,8 @@ from .picks import READER
 
 MODELS = Path(__file__).parent / "models"
 FPS, W, H = 30, 1920, 1080
-BEFORE_S, AFTER_S = 8.0, 0.4
+# The ball goes in this many seconds before a gym's scoreboard changes: at most, at least
+MAKE_S = (5.5, 0.4)
 POSE_TOP = 216  # nobody on the court is above this line, so the pose model skips it
 NUMBERS = ["00", *map(str, range(56))]
 BALL, RIM = 0, 1
@@ -208,8 +209,8 @@ def _tracks(frames: list[tuple[int, list[dict]]]) -> list[dict]:
 
 # ---------- the shot ----------
 
-def _ball_path(finds: dict[int, list], at: int) -> tuple[int, list] | None:
-    """The frame the ball went over the rim, and the ball's path back from there. `at` = scoreboard change."""
+def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list] | None:
+    """The last frame from `first` to `last` with the ball over the rim, and the ball's path back from there."""
     rim = {}
     for f, bs in finds.items():
         rims = [b for b in bs if b[5] == RIM and b[4] > 0.3]
@@ -228,7 +229,7 @@ def _ball_path(finds: dict[int, list], at: int) -> tuple[int, list] | None:
     make = None
     for reach, min_conf in ((0.6, 0.5), (1.0, 0.4)):
         for f, bs in balls.items():
-            if at - 165 <= f <= at - 12:
+            if first <= f <= last:
                 x, y, w, h = rim_at(f)
                 for b in bs:
                     u, v = ((b[0] + b[2]) / 2 - x) / w, ((b[1] + b[3]) / 2 - y) / h
@@ -320,21 +321,23 @@ def _votes(track: dict, at: int, reads: np.ndarray) -> dict[str, float]:
     return {z: round(v, 3) for z, v in out.items() if v > 0.01}
 
 
-def read_basket(models: Models, film: Path, t_event: float) -> dict:
-    """What the film shows for the basket at `t_event`, for a shooter in white and one in dark."""
-    start = max(0.0, t_event - BEFORE_S)
-    at = round((t_event - start) * FPS)
+def read_basket(models: Models, film: Path, t_event: float, between: list[float] | None = None) -> dict:
+    """What the film shows for one basket, for a shooter in white and one in dark. `t_event` is when the
+    scoreboard changed; `between` says when the ball can have gone in, if that isn't just before."""
+    lo, hi = between or (t_event - MAKE_S[0], t_event - MAKE_S[1])
+    start = max(0.0, lo - 2.5)
+    first, last = round((lo - start) * FPS), round((hi - start) * FPS)
     finds: dict[int, list] = {}
     people: list[tuple[int, list[dict]]] = []
     crops: list[np.ndarray] = []
-    for i, im in enumerate(film_frames(film, start, t_event - start + AFTER_S)):
-        near = at - 205 <= i <= at - 10
+    for i, im in enumerate(film_frames(film, start, hi - start + 0.8)):
+        near = first - 40 <= i <= last + 2
         if near:
             finds[i] = models.ball_and_rim(im)
         if i % 5 == 0 or (near and i % 5 == 2):
             people.append((i, [e for p in models.players(im) if (e := _describe(im, p, crops))]))
     out: dict = {"reader": READER, "t": t_event, "white": None, "dark": None}
-    shot = _ball_path(finds, at)
+    shot = _ball_path(finds, first, last)
     if not shot:
         return out
     make, path = shot
@@ -383,7 +386,7 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         if out.exists():
             continue
         t0 = time.time()
-        r = read_basket(models, film, float(b["t"]))
+        r = read_basket(models, film, float(b["t"]), b.get("between"))
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)

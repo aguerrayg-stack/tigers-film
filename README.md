@@ -25,6 +25,7 @@ The film has a picture of the gym's LED scoreboard in the bottom-left corner. Th
 - The clip runs from about 10 s before the scoreboard changes to 3 s after (15 s before for a free throw, so both attempts show).
 - When the scoreboard was dark for a while before a change, the clip widens to cover the gap (up to 30 s) and is flagged `!`. After a dark stretch over 30 s it starts where the board went dark (40 s long). **Basket is earlier** on the confirm screen re-cuts a clip 15 s sooner.
 - The confirm screen asks what happened: a +1 is "made 1, missed 1" or "made, no miss"; a +2 can be 2 of 2 free throws; a +3 can be an and-one. A +4 means two scores landed in one gap: **Split** makes it two baskets, and the second gets its own clip 5 s longer.
+- A streamed game with a printed score graphic (`graphic.py`, so far the RSLN one) is recognised first. Someone updates that graphic by hand, 3 to 14 s after the basket, so its clips start 21 s before the change and end 2 s before it.
 - A film with the scoreboard somewhere else: set `games.scoreboard` to a JSON layout (see `Layout` in `scoreboard.py`).
 
 Tested on Tigers at McAllen (12/10): 54 score changes, final 56-53, every quarter total matches the Tally.
@@ -35,6 +36,7 @@ Tested on Tigers at McAllen (12/10): 54 score changes, final 56-53, every quarte
 
 - Opponent baskets it is sure about are filled in (**Undo** takes one back for good). The rest, and all of ours, show as "Film: #12, best guess" for the coach to confirm.
 - Free throws, +4s and baskets after a dark scoreboard are skipped.
+- On a streamed game with a late score graphic, type in the opponent's roster first: without one, every read stays a suggestion.
 - It takes a minute or two per basket, so it runs behind other jobs and picks up where it left off after a restart. It uses the Mac's graphics chip only if that gives the same answers as the processor.
 - If the box score lists at least 5 players for a side, only their numbers count.
 
