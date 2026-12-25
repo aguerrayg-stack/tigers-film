@@ -4,6 +4,7 @@ import type { ClipEvent, Play } from "./types";
 export type TallyEventRow = {
   source_id: string; seq: number; tapped_at: string | null; side: "us" | "opp"; jersey: string | null;
   player_name: string | null; type: string; period: number | null; x: number | null; y: number | null;
+  clock_s?: number | null; extra?: { tags?: string[] } | null;
 };
 
 export type TallyMatch = {
@@ -15,6 +16,8 @@ export type TallyMatch = {
   /** Film seconds when the basket most likely went in, from the Tally tap time and the game's usual tap delay. */
   basketAt: number | null;
   spot: { x: number; y: number } | null;
+  /** The Tally play that scored, when the match is confident. */
+  tallyId?: string | null;
   why: string;
 };
 
@@ -41,7 +44,7 @@ export function matchTally(events: ClipEvent[], plays: TallyEventRow[], side: "u
     .filter((e) => e.source === "auto" && e.side === side && !e.extra?.rejected && (e.points ?? 0) > 0)
     .sort((x, y) => Number(x.t_event_s ?? x.t_start_s) - Number(y.t_event_s ?? y.t_start_s) || Number(x.t_end_s) - Number(y.t_end_s));
 
-  type Draft = Omit<TallyMatch, "confident" | "basketAt"> & { aligned: boolean; offset: number | null; tap: number | null; hidden: number };
+  type Draft = Omit<TallyMatch, "confident" | "basketAt" | "tallyId"> & { aligned: boolean; offset: number | null; tap: number | null; hidden: number; mainId: string | null };
   const drafts: Draft[] = [];
   let score = 0;
   for (const e of board) {
@@ -70,7 +73,7 @@ export function matchTally(events: ClipEvent[], plays: TallyEventRow[], side: "u
       eventId: e.id, jersey: main?.jersey ?? null, name: main?.player_name ?? null, play,
       spot: fg && fg.x != null && fg.y != null ? { x: Number(fg.x), y: Number(fg.y) } : null,
       aligned: aligned && shooters.size === 1 && fgs.length <= 1,
-      offset: tap != null ? tap - t : null, tap, hidden: Number(e.extra?.board_hidden_s ?? 0),
+      offset: tap != null ? tap - t : null, tap, hidden: Number(e.extra?.board_hidden_s ?? 0), mainId: main?.source_id ?? null,
       why: !hit.length ? "The Tally has no basket for this score."
         : !aligned ? "The Tally's running score doesn't line up here."
         : shooters.size > 1 ? "The Tally has two different scorers in this clip."
@@ -80,13 +83,14 @@ export function matchTally(events: ClipEvent[], plays: TallyEventRow[], side: "u
 
   const offs = drafts.filter((d) => d.aligned && d.offset != null).map((d) => d.offset!).sort((x, y) => x - y);
   const median = offs.length ? offs[Math.floor(offs.length / 2)] : null;
-  return drafts.map(({ aligned, offset, tap, hidden, ...d }) => {
+  return drafts.map(({ aligned, offset, tap, hidden, mainId, ...d }) => {
     // While the scoreboard was dark the change shows up late, so the tap can be that much earlier.
     const drift = median != null && offset != null ? offset - median : null;
     const fits = drift != null && drift <= MAX_DRIFT_S && drift >= -(MAX_DRIFT_S + hidden);
     return {
       ...d,
       confident: aligned && fits,
+      tallyId: aligned && fits ? mainId : null,
       basketAt: median != null && tap != null ? tap - median - BOARD_LAG_S : null,
       why: d.why || (fits ? "" : "The Tally tap time is far from the scoreboard change."),
     };

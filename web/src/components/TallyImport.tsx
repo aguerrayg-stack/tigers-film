@@ -19,6 +19,7 @@ export default function TallyImport({ game, imports, isCoach }: {
   game: Game; imports: { id: string; file_name: string; kind: string; row_count: number | null; imported_at: string }[]; isCoach: boolean;
 }) {
   const router = useRouter();
+  const usName = game.kind === "scouting" ? game.other_team || "Other team" : "Tigers";
   const [loaded, setLoaded] = useState<Csv | Cuts | null>(null);
   const [map, setMap] = useState<Partial<Record<StatField, string>>>({});
   const [sideCol, setSideCol] = useState("");
@@ -50,8 +51,8 @@ export default function TallyImport({ game, imports, isCoach }: {
   }
 
   const preview = useMemo(
-    () => (loaded?.kind === "csv" ? toStatRows(loaded.rows, map, { ourNames: OUR_NAMES, sideColumn: sideCol || undefined, forceSide: oneTeam || undefined }) : []),
-    [loaded, map, sideCol, oneTeam],
+    () => (loaded?.kind === "csv" ? toStatRows(loaded.rows, map, { ourNames: OUR_NAMES, sideColumn: sideCol || undefined, forceSide: oneTeam || undefined, oppName: game.kind === "scouting" ? game.opponent : undefined }) : []),
+    [loaded, map, sideCol, oneTeam, game.kind, game.opponent],
   );
   const totals = sideTotals(preview);
 
@@ -65,7 +66,7 @@ export default function TallyImport({ game, imports, isCoach }: {
     const { lines } = await saveBoxScore(createClient(), game, {
       file: c.file, rows: preview, report: c.report, rawRows: c.rows, map, sideCol, onlySide: oneTeam || undefined,
     });
-    return `Imported ${lines} lines (Tigers ${totals.us}${totals.opp ? `, ${game.opponent} ${totals.opp}` : ""}).`;
+    return `Imported ${lines} lines (${usName} ${totals.us}${totals.opp ? `, ${game.opponent} ${totals.opp}` : ""}).`;
   }
 
   async function saveCuts(c: Cuts) {
@@ -153,7 +154,7 @@ export default function TallyImport({ game, imports, isCoach }: {
             <label className="flex items-center gap-2 text-sm">
               <span className="text-white/60">Stats for</span>
               <select className="input w-auto py-1" value={oneTeam} onChange={(e) => setOneTeam(e.target.value as "us" | "opp")}>
-                <option value="us">Tigers</option>
+                <option value="us">{usName}</option>
                 <option value="opp">{game.opponent}</option>
               </select>
               <span className="text-xs text-white/50">Only that team&apos;s lines are replaced.</span>
@@ -167,7 +168,7 @@ export default function TallyImport({ game, imports, isCoach }: {
               <tbody>
                 {preview.map((r, i) => (
                   <tr key={i} className={`border-t border-line ${r.is_team_total ? "text-white/50" : ""}`}>
-                    <td className="p-1">{r.side === "us" ? "Tigers" : game.opponent}</td>
+                    <td className="p-1">{r.side === "us" ? usName : game.opponent}</td>
                     <td className="font-mono">{r.jersey_number}</td><td>{r.name}</td>
                     <td className="text-right font-mono">{r.pts}</td>
                     <td className="text-right font-mono">{r.fga != null ? `${r.fgm ?? 0}-${r.fga}` : ""}</td>
@@ -178,7 +179,7 @@ export default function TallyImport({ game, imports, isCoach }: {
             </table>
           </div>
           <p className="text-sm">
-            Tigers {totals.us}{totals.opp ? ` · ${game.opponent} ${totals.opp}` : ""}
+            {usName} {totals.us}{totals.opp ? ` · ${game.opponent} ${totals.opp}` : ""}
             {game.our_score != null && totals.us !== game.our_score && (
               <span className="ml-2 text-amber-300">Final score says {game.our_score}-{game.opp_score}.</span>
             )}

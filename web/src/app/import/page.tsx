@@ -9,7 +9,7 @@ export default async function ImportPage() {
   if (!team) notFound();
   if (role !== "coach") return <p className="card muted">Only coaches can import stats.</p>;
   const [{ data }, { data: roster }, { data: lines }] = await Promise.all([
-    supabase.from("games").select("id, team_id, season, game_date, opponent, our_score, player_game_stats(count)")
+    supabase.from("games").select("id, team_id, season, game_date, opponent, our_score, kind, player_game_stats(count)")
       .eq("team_id", team.id).order("game_date"),
     supabase.from("players").select("name").eq("team_id", team.id).eq("is_opponent", false),
     supabase.from("player_game_stats").select("name, games!inner(team_id)").eq("side", "us").eq("games.team_id", team.id).limit(1000),

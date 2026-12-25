@@ -136,15 +136,20 @@ export function parseCsv(text: string) {
 export function toStatRows(
   rows: Record<string, string>[],
   map: Partial<Record<StatField, string>>,
-  opts: { ourNames: string[]; sideColumn?: string; forceSide?: "us" | "opp" },
+  opts: { ourNames: string[]; sideColumn?: string; forceSide?: "us" | "opp"; /** Scouting games: this team is "opp" and anyone else is "us". */ oppName?: string },
 ): ParsedRow[] {
   const ours = opts.ourNames.map((s) => s.toLowerCase());
-  let side: "us" | "opp" = "us";
+  const scouted = opts.oppName?.toLowerCase().trim();
+  const sideOf = (v: string): "us" | "opp" => {
+    if (scouted) return v && (v.includes(scouted) || scouted.includes(v)) ? "opp" : "us";
+    return ours.some((o) => v.includes(o)) ? "us" : "opp";
+  };
+  let side: "us" | "opp" = scouted ? "opp" : "us";
   const out: ParsedRow[] = [];
   for (const row of rows) {
     if (opts.sideColumn) {
       const v = (row[opts.sideColumn] ?? "").toLowerCase();
-      if (v) side = ours.some((o) => v.includes(o)) || v === "us" || v === "home" ? "us" : "opp";
+      if (v) side = v === "us" || v === "home" ? "us" : sideOf(v);
     }
     let name = map.name ? (row[map.name] ?? "").trim() : firstLast(row);
     let jersey = map.jersey_number ? (row[map.jersey_number] ?? "").replace(/^#/, "").trim() : "";
@@ -157,7 +162,7 @@ export function toStatRows(
 
     // A row with a name but no numbers is a section header (e.g. "McAllen").
     if (!hasStats) {
-      if (name && !jersey) side = ours.some((o) => name.toLowerCase().includes(o)) ? "us" : "opp";
+      if (name && !jersey) side = sideOf(name.toLowerCase());
       continue;
     }
     const lname = name.toLowerCase();

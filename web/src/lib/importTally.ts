@@ -8,7 +8,7 @@ import { hudlZoneTotals, type HudlCell, type HudlShotDoc } from "./hudlShots";
  * game's box score lines and link our lines to the roster by jersey number.
  * Used by the single-game Tally panel and the several-games Import page.
  */
-export async function saveBoxScore(supabase: SupabaseClient, game: Pick<Game, "id" | "team_id" | "season" | "our_score" | "opponent">, opts: {
+export async function saveBoxScore(supabase: SupabaseClient, game: Pick<Game, "id" | "team_id" | "season" | "our_score" | "opponent"> & { kind?: string }, opts: {
   file: File; rows: ParsedRow[]; report: TallyReport | null; rawRows?: Record<string, string>[];
   map: Partial<Record<StatField, string>>; sideCol?: string; source?: string;
   /** The file has only one team's stats: replace just that side's lines. */
@@ -27,7 +27,8 @@ export async function saveBoxScore(supabase: SupabaseClient, game: Pick<Game, "i
 
   const { data: roster } = await supabase.from("players").select("id, jersey_number")
     .eq("team_id", game.team_id).eq("season", game.season).eq("is_opponent", false);
-  const byJersey = new Map((roster ?? []).map((p) => [p.jersey_number, p.id]));
+  // In scouting games "us" is another team, so its numbers are not our players.
+  const byJersey = new Map((game.kind === "scouting" ? [] : roster ?? []).map((p) => [p.jersey_number, p.id]));
 
   // The newest file replaces any earlier box score for this game (or for its one side).
   let delQ = supabase.from("player_game_stats").delete().eq("game_id", game.id);

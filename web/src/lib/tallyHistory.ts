@@ -25,6 +25,8 @@ export type TallyShot = {
 export type TallyPlay = {
   source_id: string; seq: number; tapped_at: string | null; side: "us" | "opp"; jersey: string | null; player_name: string | null;
   type: string; period: number | null; clock_s: number | null; x: number | null; y: number | null;
+  /** The Tally's own marks: putback, liveBall, forced, unforced. */
+  extra: { tags: string[] } | null;
 };
 
 export type TallyHistoryGame = {
@@ -41,7 +43,7 @@ export type TallyHistoryGame = {
 
 type RawEvent = {
   id: string; type: string; team: number; player: string | null; playerLabel?: string; time?: string;
-  half?: number; remainingMs?: number; location?: { x: number; y: number } | null;
+  half?: number; remainingMs?: number; tags?: string[]; location?: { x: number; y: number } | null;
 };
 type RawGame = {
   id: string; teams: { name: string; players: { id: string; number: string; name?: string }[] }[];
@@ -71,6 +73,17 @@ export function fineZoneFor(zone: Zone, x: number, y: number): FineZone {
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
+/** The same game with the two sides swapped. */
+export function flipTallyGame(g: TallyHistoryGame): TallyHistoryGame {
+  const other = (s: "us" | "opp") => (s === "us" ? "opp" as const : "us" as const);
+  return {
+    ...g, opponent: g.ourTeam, ourTeam: g.opponent,
+    venue: g.venue === "home" ? "away" : g.venue === "away" ? "home" : g.venue,
+    shots: g.shots.map((s) => ({ ...s, side: other(s.side) })), plays: g.plays.map((p) => ({ ...p, side: other(p.side) })),
+    unlocated: { us: g.unlocated.opp, opp: g.unlocated.us }, totals: { us: g.totals.opp, opp: g.totals.us },
+  };
+}
+
 /** Our team is "Tigers" (or the name given); the file also names it in match.ownTeam. */
 export function parseTallyHistory(json: unknown, ourNames: string[] = ["tigers", "mercedes"]): TallyHistoryGame[] {
   if (!isTallyHistory(json)) throw new Error("Not a Tiger Tally history file.");
@@ -99,6 +112,7 @@ export function parseTallyHistory(json: unknown, ourNames: string[] = ["tigers",
         jersey: p?.number ?? e.player ?? null, player_name: p?.name ?? null, type: e.type, period: e.half ?? null,
         clock_s: e.remainingMs != null ? Math.round(e.remainingMs / 1000) : null,
         x: loc ? round1((loc.x - APP_RIM.x) / APP_PER_FT) : null, y: loc ? round1((loc.y - APP_RIM.y) / APP_PER_FT) : null,
+        extra: e.tags?.length ? { tags: e.tags } : null,
       });
     });
     for (const e of g.events) {
