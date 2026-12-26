@@ -2,26 +2,73 @@ import { matchTally, type TallyEventRow } from "./tallyMatch";
 import type { ClipEvent } from "./types";
 
 /** How a basket happened. A basket can have several (a transition three off a turnover). */
-export type PlayTag =
-  | "transition" | "off_turnover" | "putback" | "second_chance" | "catch_shoot" | "isolation"
-  | "drive_right" | "drive_left" | "broken_play";
+type BuiltInTag =
+  | "transition" | "off_turnover" | "putback" | "second_chance" | "blob" | "slob"
+  | "catch_shoot" | "isolation" | "pick_roll" | "post_up" | "cut" | "off_screen" | "broken_play"
+  | "drive_left" | "drive_right" | "crossover" | "spin" | "vs_man" | "vs_zone" | "vs_press";
+/** A tag the coach made up. Its name is stored in the tag itself, so it needs no table of its own. */
+type CustomTag = `custom:${string}`;
+export type PlayTag = BuiltInTag | CustomTag;
 
-export const PLAY_TAGS: { tag: PlayTag; label: string; short: string; key: string; /** Only offered on these point values. */ points?: number[] }[] = [
-  { tag: "transition", label: "Transition", short: "Trans", key: "t" },
-  { tag: "off_turnover", label: "Off turnover", short: "Off TO", key: "o" },
-  { tag: "putback", label: "Putback", short: "Putback", key: "p" },
-  { tag: "second_chance", label: "2nd chance", short: "2nd ch", key: "s" },
-  { tag: "catch_shoot", label: "Catch & shoot 3", short: "C&S 3", key: "c", points: [3] },
-  { tag: "isolation", label: "Isolation", short: "Iso", key: "i" },
-  { tag: "drive_left", label: "Drove left", short: "Left", key: "l" },
-  { tag: "drive_right", label: "Drove right", short: "Right", key: "r" },
-  { tag: "broken_play", label: "Broken play", short: "Broken", key: "b" },
+/** The rows of buttons, in the order a coach thinks through a basket. */
+export const TAG_ROWS = ["Started", "Action", "Move", "Defense", "Yours"] as const;
+type TagInfo = {
+  tag: PlayTag; row: (typeof TAG_ROWS)[number]; label: string; short: string; key: string;
+  /** Only offered on these point values. */ points?: number[]; /** Hover text for an abbreviation. */ hint?: string;
+};
+export const PLAY_TAGS: TagInfo[] = [
+  { tag: "transition", row: "Started", label: "Transition", short: "Trans", key: "t" },
+  { tag: "off_turnover", row: "Started", label: "Pts off TO", short: "Off TO", key: "o", hint: "Points off a turnover" },
+  { tag: "putback", row: "Started", label: "Putback", short: "Putback", key: "p" },
+  { tag: "second_chance", row: "Started", label: "2nd chance", short: "2nd ch", key: "s" },
+  { tag: "blob", row: "Started", label: "BLOB", short: "BLOB", key: "d", hint: "Baseline out of bounds" },
+  { tag: "slob", row: "Started", label: "SLOB", short: "SLOB", key: "f", hint: "Sideline out of bounds" },
+  { tag: "catch_shoot", row: "Action", label: "Catch & shoot 3", short: "C&S 3", key: "c", points: [3] },
+  { tag: "isolation", row: "Action", label: "Isolation", short: "Iso", key: "i" },
+  { tag: "pick_roll", row: "Action", label: "Pick & roll", short: "P&R", key: "k" },
+  { tag: "post_up", row: "Action", label: "Post-up", short: "Post", key: "u" },
+  { tag: "cut", row: "Action", label: "Cut", short: "Cut", key: "g" },
+  { tag: "off_screen", row: "Action", label: "Off screen", short: "Screen", key: "e" },
+  { tag: "broken_play", row: "Action", label: "Broken play", short: "Broken", key: "b" },
+  { tag: "drive_left", row: "Move", label: "Drove left", short: "Left", key: "l" },
+  { tag: "drive_right", row: "Move", label: "Drove right", short: "Right", key: "r" },
+  { tag: "crossover", row: "Move", label: "Crossover", short: "Cross", key: "x" },
+  { tag: "spin", row: "Move", label: "Spin", short: "Spin", key: "q" },
+  { tag: "vs_man", row: "Defense", label: "Vs man", short: "Man", key: "m" },
+  { tag: "vs_zone", row: "Defense", label: "Vs zone", short: "Zone", key: "z" },
+  { tag: "vs_press", row: "Defense", label: "Vs press", short: "Press", key: "v" },
 ];
-export const TAG_INFO = Object.fromEntries(PLAY_TAGS.map((t) => [t.tag, t])) as Record<PlayTag, (typeof PLAY_TAGS)[number]>;
+const BUILT_IN = new Map(PLAY_TAGS.map((t) => [t.tag, t]));
+
+const CUSTOM = "custom:";
+export const CUSTOM_MAX = 24;
+export const isCustom = (tag: string): tag is CustomTag => tag.startsWith(CUSTOM);
+export function tagInfo(tag: PlayTag): TagInfo {
+  const label = isCustom(tag) ? tag.slice(CUSTOM.length) : tag;
+  return BUILT_IN.get(tag) ?? { tag, row: "Yours", label, short: label, key: "" };
+}
+
+/** The tag for a name the coach typed: one that already exists if the name matches, else a new one. */
+export function tagNamed(name: string, custom: PlayTag[]): PlayTag | null {
+  const label = name.replace(/\s+/g, " ").trim().slice(0, CUSTOM_MAX).trim();
+  if (!label) return null;
+  const same = (t: TagInfo) => t.label.toLowerCase() === label.toLowerCase();
+  return [...PLAY_TAGS, ...custom.map(tagInfo)].find(same)?.tag ?? `${CUSTOM}${label}`;
+}
+
+/** A tag's name on one basket. Transition on a three is a transition 3, with no second tap. */
+const isThree = (e: ClipEvent) => e.points === 3 && e.extra?.play !== "and_one"; // that's a two plus a free throw
+export const labelOn = (e: ClipEvent, t: TagInfo) => (t.tag === "transition" && isThree(e) ? "Transition 3" : t.label);
+
+/** The coach's own tags among some saved ones, by name. */
+export function customTags(tags: string[]): PlayTag[] {
+  return [...new Set(tags.filter(isCustom))].sort((a, b) => a.localeCompare(b));
+}
 
 /** Tags that can't both be true of one basket: turning one on turns the other off. */
 export const EXCLUSIVE: Partial<Record<PlayTag, PlayTag>> = {
   drive_left: "drive_right", drive_right: "drive_left", putback: "second_chance", second_chance: "putback",
+  blob: "slob", slob: "blob", vs_man: "vs_zone", vs_zone: "vs_man",
 };
 
 /** A row of event_tags. value 'no' means the coach took off a tag the Tally suggested. */
@@ -111,7 +158,7 @@ export function tagsByEvent(events: ClipEvent[], plays: TallyEventRow[], rows: T
     const id = tallyId.get(e.id);
     const auto = id ? tagsFromTally(id, plays) : [];
     const tags: Tagged[] = [];
-    for (const { tag } of PLAY_TAGS) {
+    for (const tag of [...BUILT_IN.keys(), ...customTags(mine.map((r) => r.tag))]) {
       if (said.get(tag)) tags.push({ tag, by: "coach" });
       else if (!said.has(tag) && auto.includes(tag)) tags.push({ tag, by: "tally" });
     }
@@ -122,19 +169,24 @@ export function tagsByEvent(events: ClipEvent[], plays: TallyEventRow[], rows: T
 
 /** What the Play types page groups by: each tag, plus the mixes the staff asks about. */
 export type PlayGroup = PlayTag | "transition_3" | "none";
-export const GROUPS: { key: PlayGroup; label: string }[] = [
+const MAIN_GROUPS: { key: PlayGroup; label: string }[] = [
   { key: "transition", label: "Transition" }, { key: "transition_3", label: "Transition 3s" },
-  { key: "off_turnover", label: "Off turnovers" }, { key: "putback", label: "Putbacks" },
+  { key: "off_turnover", label: "Points off TO" }, { key: "putback", label: "Putbacks" },
   { key: "second_chance", label: "2nd chance" }, { key: "catch_shoot", label: "Catch & shoot 3s" },
   { key: "isolation", label: "Isolation" }, { key: "drive_left", label: "Drove left" },
   { key: "drive_right", label: "Drove right" }, { key: "broken_play", label: "Broken plays" },
-  { key: "none", label: "No play type yet" },
 ];
+const MAIN = new Set(MAIN_GROUPS.map((g) => g.key));
+/** The main play types always, any other tag once a basket has it, then the baskets with none. */
+export function playGroups(used: Iterable<PlayTag>): { key: PlayGroup; label: string }[] {
+  const on = new Set(used);
+  const extra = [...PLAY_TAGS.map((t) => t.tag).filter((t) => on.has(t)), ...customTags([...on])].filter((t) => !MAIN.has(t));
+  return [...MAIN_GROUPS, ...extra.map((t) => ({ key: t, label: tagInfo(t).label })), { key: "none", label: "No play type yet" }];
+}
 
 export function inGroup(group: PlayGroup, e: ClipEvent, tags: Tagged[]) {
   if (group === "none") return !tags.length;
   const has = (t: PlayTag) => tags.some((x) => x.tag === t);
-  // A 3-point and-one is still a two plus a free throw.
-  if (group === "transition_3") return has("transition") && e.points === 3 && e.extra?.play !== "and_one";
+  if (group === "transition_3") return has("transition") && isThree(e);
   return has(group);
 }

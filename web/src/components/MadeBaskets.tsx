@@ -31,14 +31,16 @@ const PLAY_WORD: Record<Play, (pts: number | null) => string> = {
 
 const NO_PLAYS: TallyEventRow[] = [];
 const NO_ROSTER: OppPlayer[] = [];
+const NO_TAGS: TagRow[] = [];
+const NO_NAMES: string[] = [];
 
 /**
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = [] }: {
+export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; readJob?: EngineJob | null; ourName: string; isCoach: boolean;
-  plays?: TallyEventRow[]; hudl?: HudlMake[]; oppRoster?: OppPlayer[]; tagRows?: TagRow[];
+  plays?: TallyEventRow[]; hudl?: HudlMake[]; oppRoster?: OppPlayer[]; tagRows?: TagRow[]; teamTags?: string[];
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("todo");
@@ -59,7 +61,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   }, [running, reading, router]);
 
   const scorers = useMemo(() => scorersFrom(stats, game.opponent, oppRoster), [stats, game.opponent, oppRoster]);
-  const { tags, toggle, error: tagError } = useTags(allEvents, plays, tagRows);
+  const { tags, custom, toggle, error: tagError } = useTags(allEvents, plays, tagRows, teamTags);
   const scouting = game.kind === "scouting";
   const left = useMemo(() => remaining(scorers, events), [scorers, events]);
   const shown = filter === "removed" ? removed : events.filter((e) =>
@@ -371,7 +373,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
           <div className="space-y-3">
             <ClipPlayer event={current} film={game} autoPlay />
             {current && !current.extra?.rejected && (
-              <TagBar event={current} tags={tags.get(current.id) ?? []} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }}
+              <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }}
                 onNext={shown.indexOf(current) < shown.length - 1 ? () => setSel(shown[shown.indexOf(current) + 1].id) : undefined} />
             )}
             {tagError && <p role="alert" className="text-sm text-amber-200">{tagError}</p>}

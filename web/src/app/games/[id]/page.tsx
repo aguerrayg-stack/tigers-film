@@ -29,7 +29,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
 
-  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }, { data: jobs }, { data: tallyPlays }, { data: hudlMakes }, { data: tagRows }] =
+  const [{ data: game }, { data: stats }, { data: events }, { data: files }, { data: beats }, { data: playlists }, { data: imports }, { data: jobs }, { data: tallyPlays }, { data: hudlMakes }, { data: tagRows }, { data: ownTags }] =
     await Promise.all([
       supabase.from("games").select("*").eq("id", id).maybeSingle(),
       supabase.from("player_game_stats").select("*").eq("game_id", id),
@@ -44,7 +44,10 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
       supabase.from("tally_events").select("source_id, seq, tapped_at, side, jersey, player_name, type, period, x, y, clock_s, extra").eq("game_id", id).order("seq"),
       supabase.from("shots").select("jersey, points").eq("game_id", id).eq("source", "hudl").eq("side", "us").eq("made", true),
       supabase.from("event_tags").select("event_id, tag, value, source, events!inner(game_id)").eq("events.game_id", id),
+      // Tags the staff made up in any game, so they can be used again here. Ids are random, so past the row limit this is a fair sample.
+      supabase.from("event_tags").select("tag").like("tag", "custom:%").order("id"),
     ]);
+  const teamTags = (ownTags ?? []).map((t) => t.tag as string);
   if (!game) notFound();
   const g = game as Game;
   // Scouting film: "opp" is the team being scouted and "us" is whoever they played.
@@ -124,13 +127,13 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
           <MadeBaskets game={g} events={auto} stats={lines} job={(jobs?.find((j) => j.kind === "find_makes") ?? null) as EngineJob | null}
             readJob={(jobs?.find((j) => j.kind === "read_scorers") ?? null) as EngineJob | null}
             ourName={ourName} isCoach={isCoach} plays={(tallyPlays ?? []) as TallyEventRow[]} hudl={hudlMakes ?? []}
-            oppRoster={oppRoster} tagRows={(tagRows ?? []) as TagRow[]} />
+            oppRoster={oppRoster} tagRows={(tagRows ?? []) as TagRow[]} teamTags={teamTags} />
           {scouting && setupDone && rosterPanel}
         </>
       )}
 
       {tab === "plays" && (
-        <PlayTypes game={g} events={auto} plays={(tallyPlays ?? []) as TallyEventRow[]} tagRows={(tagRows ?? []) as TagRow[]}
+        <PlayTypes game={g} events={auto} plays={(tallyPlays ?? []) as TallyEventRow[]} tagRows={(tagRows ?? []) as TagRow[]} teamTags={teamTags}
           ourName={ourName} isCoach={isCoach} />
       )}
 
