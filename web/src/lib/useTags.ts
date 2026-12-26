@@ -2,15 +2,16 @@
 
 import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { EXCLUSIVE, tagsByEvent, type PlayTag, type TagRow } from "./playTags";
+import { customTags, EXCLUSIVE, tagsByEvent, type PlayTag, type TagRow } from "./playTags";
 import type { TallyEventRow } from "./tallyMatch";
 import type { ClipEvent } from "./types";
 
 /** A game's play-type tags, and a toggle that saves the coach's tap. */
-export function useTags(events: ClipEvent[], plays: TallyEventRow[], initial: TagRow[]) {
+export function useTags(events: ClipEvent[], plays: TallyEventRow[], initial: TagRow[], teamTags: string[] = []) {
   const [rows, setRows] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const tags = useMemo(() => tagsByEvent(events, plays, rows), [events, plays, rows]);
+  const custom = useMemo(() => customTags([...teamTags, ...rows.map((r) => r.tag)]), [teamTags, rows]);
 
   async function toggle(eventId: string, tag: PlayTag) {
     const has = (t: PlayTag) => !!tags.get(eventId)?.some((x) => x.tag === t);
@@ -32,5 +33,5 @@ export function useTags(events: ClipEvent[], plays: TallyEventRow[], initial: Ta
     }
   }
 
-  return { tags, toggle, error };
+  return { tags, custom, toggle, error };
 }

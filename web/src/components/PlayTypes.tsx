@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
-import { GROUPS, inGroup, isBasket, type PlayGroup, type TagRow } from "@/lib/playTags";
+import { inGroup, isBasket, playGroups, tagInfo, type PlayGroup, type PlayTag, type TagRow } from "@/lib/playTags";
 import type { TallyEventRow } from "@/lib/tallyMatch";
 import type { ClipEvent, Game } from "@/lib/types";
 import { useTags } from "@/lib/useTags";
@@ -15,10 +15,10 @@ type Side = "us" | "opp";
 const TEAM_KEY = "team";
 
 /** How each team scored: baskets by play type, by player, with the clips behind every number. */
-export default function PlayTypes({ game, events, plays, tagRows, ourName, isCoach }: {
-  game: Game; events: ClipEvent[]; plays: TallyEventRow[]; tagRows: TagRow[]; ourName: string; isCoach: boolean;
+export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourName, isCoach }: {
+  game: Game; events: ClipEvent[]; plays: TallyEventRow[]; tagRows: TagRow[]; teamTags: string[]; ourName: string; isCoach: boolean;
 }) {
-  const { tags, toggle, error } = useTags(events, plays, tagRows);
+  const { tags, custom, toggle, error } = useTags(events, plays, tagRows, teamTags);
   const baskets = useMemo(() => events.filter(isBasket), [events]);
   const [side, setSide] = useState<Side>(() =>
     game.kind === "scouting" || !baskets.some((e) => e.side === "us") ? "opp" : "us");
@@ -33,7 +33,7 @@ export default function PlayTypes({ game, events, plays, tagRows, ourName, isCoa
   const total = sum(mine);
   const scorer = (e: ClipEvent) => (e.confirmed_at && e.jersey_read ? e.extra?.scorer_label || `#${e.jersey_read}` : null);
   const keyOf = (e: ClipEvent) => (scorer(e) ? `#${e.jersey_read}` : TEAM_KEY);
-  const groups = GROUPS.map((g) => {
+  const groups = playGroups(mine.flatMap((e) => (tags.get(e.id) ?? []).map((t) => t.tag))).map((g) => {
     const hits = mine.filter((e) => inGroup(g.key, e, tags.get(e.id) ?? []));
     return { ...g, n: hits.length, pts: sum(hits) };
   });
@@ -58,7 +58,7 @@ export default function PlayTypes({ game, events, plays, tagRows, ourName, isCoa
   const pickFrom = (g: PlayGroup | null, p: string | null) => { setGroup(g); setPlayer(p); setSel(null); setSaved(null); setMsg(null); };
 
   const teamName = side === "us" ? ourName : game.opponent;
-  const listName = [player && player !== TEAM_KEY ? players.get(player)?.label : null, group ? GROUPS.find((g) => g.key === group)!.label : "All baskets"]
+  const listName = [player && player !== TEAM_KEY ? players.get(player)?.label : null, group ? groups.find((g) => g.key === group)?.label ?? tagInfo(group as PlayTag).label : "All baskets"]
     .filter(Boolean).join(": ");
 
   async function makePlaylist() {
@@ -172,7 +172,7 @@ export default function PlayTypes({ game, events, plays, tagRows, ourName, isCoa
         <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
           <div className="space-y-3">
             <ClipPlayer event={current} film={game} autoPlay={!!sel} />
-            {current && <TagBar event={current} tags={tags.get(current.id) ?? []} isCoach={isCoach}
+            {current && <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach}
               onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />}
           </div>
           <ul className="max-h-[460px] space-y-1 overflow-auto">
