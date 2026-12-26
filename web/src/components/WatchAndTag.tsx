@@ -1,0 +1,68 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+/**
+ * The clip with its tags and scorer. Normally stacked in the page; in the big view the film fills
+ * the screen with everything to tap beside it, so a coach never has to leave the film to tag.
+ */
+export default function WatchAndTag({ film, children, position, onPrev, onNext }: {
+  film: React.ReactNode; children: React.ReactNode; position: string; onPrev?: () => void; onNext?: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [big, setBig] = useState(false);
+
+  function open() {
+    setBig(true);
+    // Safari on iPhone can't do this; there the view still covers the page.
+    box.current?.requestFullscreen?.().catch(() => {});
+  }
+  function close() {
+    setBig(false);
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  }
+
+  useEffect(() => {
+    if (!big) return;
+    const onScreen = () => { if (!document.fullscreenElement) setBig(false); };
+    const onKey = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement | null;
+      if (at?.closest?.("input, textarea, select")) return;
+      if (e.key === "Escape") return setBig(false);
+      if (e.key !== " " || at?.tagName === "VIDEO") return;
+      // Space plays and pauses, even right after a tap on a tag button.
+      e.preventDefault();
+      if (at?.tagName === "BUTTON") at.blur();
+      const v = box.current?.querySelector("video");
+      if (v?.paused) void v.play().catch(() => {}); else v?.pause();
+    };
+    const scroll = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("fullscreenchange", onScreen);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = scroll;
+      document.removeEventListener("fullscreenchange", onScreen);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [big]);
+
+  return (
+    <div ref={box} data-big={big || undefined}
+      className={big ? "group fixed inset-0 z-50 flex flex-col bg-background lg:flex-row" : "group space-y-3"}>
+      <div className={big ? "flex shrink-0 flex-col justify-center gap-3 p-3 lg:min-w-0 lg:flex-1 lg:p-4" : "space-y-3"}>
+        {film}
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" className="btn-ghost" disabled={!onPrev} onClick={onPrev}>‹ Previous</button>
+          <button type="button" className="btn-ghost" disabled={!onNext} onClick={onNext}>Next › <kbd className="hidden font-mono text-[10px] text-white/40 sm:inline">N</kbd></button>
+          <span className="muted">{position}</span>
+          {big && <span className="hidden text-xs text-white/50 lg:inline">Space plays or pauses. Esc closes.</span>}
+          <button type="button" className={`${big ? "btn-ghost" : "btn"} ml-auto`} onClick={big ? close : open}>{big ? "Close big view" : "Watch & tag full screen"}</button>
+        </div>
+      </div>
+      <div className={big ? "min-h-0 flex-1 space-y-4 overflow-y-auto border-t border-line p-4 lg:w-[380px] lg:flex-none lg:border-t-0 lg:border-l" : "space-y-3"}>
+        {children}
+      </div>
+    </div>
+  );
+}

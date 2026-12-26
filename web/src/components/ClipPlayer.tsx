@@ -40,7 +40,7 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay }: {
   if (event.clip_status === "ready" && url) {
     body = (
       <video ref={video} key={url} src={url} controls playsInline autoPlay={autoPlay} onEnded={onEnded}
-        className="aspect-video w-full rounded-lg bg-black" />
+        className="aspect-video w-full rounded-lg bg-black group-data-[big]:max-h-[calc(100dvh-9rem)]" />
     );
   } else if (yt) {
     body = (

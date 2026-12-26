@@ -38,13 +38,13 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
       <p className="text-xs text-white/55">Tap every tag that fits. A basket can have several.</p>
       {TAG_ROWS.map((row) => (
         <div key={row} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${row} tags`}>
-          <span className="w-full text-xs text-white/50 sm:w-14">{row}</span>
+          <span className="w-full text-xs text-white/50 sm:w-14 group-data-[big]:w-full">{row}</span>
           {offered.filter((t) => t.row === row).map((t) => {
             const who = by.get(t.tag);
             return (
               <button key={t.tag} type="button" aria-pressed={!!who} onClick={() => onToggle(t.tag)}
                 title={who === "tally" ? "From the Tiger Tally. Tap to take it off." : t.hint}
-                className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg border px-2.5 text-sm transition ${
+                className={`inline-flex min-h-9 items-center gap-1.5 group-data-[big]:lg:min-h-8 group-data-[big]:lg:px-2 rounded-lg border px-2.5 text-sm transition ${
                   who === "coach" ? "border-accent bg-accent font-semibold text-black"
                     : who === "tally" ? "border-accent bg-accent/15 text-accent-2"
                     : "border-line bg-white/[0.02] text-white/75 hover:border-accent/60 hover:text-white"}`}>
@@ -62,7 +62,6 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
               <button className="btn-ghost" disabled={!name.trim()}>Add</button>
             </form>
           ))}
-          {row === "Yours" && onNext && <button type="button" className="ml-auto text-sm text-white/70 hover:text-white" onClick={onNext}>Next <kbd className="hidden font-mono text-[10px] text-white/40 sm:inline">N</kbd></button>}
         </div>
       ))}
       {tags.some((t) => t.by === "tally") && <p className="text-xs text-white/50">Outlined play types came from the Tiger Tally. Tap one to take it off.</p>}
