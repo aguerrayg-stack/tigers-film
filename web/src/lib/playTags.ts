@@ -5,7 +5,8 @@ import type { ClipEvent } from "./types";
 type BuiltInTag =
   | "transition" | "off_turnover" | "putback" | "second_chance" | "blob" | "slob"
   | "catch_shoot" | "isolation" | "pick_roll" | "post_up" | "cut" | "off_screen" | "broken_play"
-  | "drive_left" | "drive_right" | "crossover" | "spin" | "vs_man" | "vs_zone" | "vs_press";
+  | "drive_left" | "drive_right" | "crossover" | "spin"
+  | "pick_pop" | "handoff" | "drive_kick" | "pull_up" | "finish_left" | "finish_right" | "vs_man" | "vs_zone" | "vs_press";
 /** A tag the coach made up. Its name is stored in the tag itself, so it needs no table of its own. */
 type CustomTag = `custom:${string}`;
 export type PlayTag = BuiltInTag | CustomTag;
@@ -26,6 +27,9 @@ export const PLAY_TAGS: TagInfo[] = [
   { tag: "catch_shoot", row: "Action", label: "Catch & shoot 3", short: "C&S 3", key: "c", points: [3] },
   { tag: "isolation", row: "Action", label: "Isolation", short: "Iso", key: "i" },
   { tag: "pick_roll", row: "Action", label: "Pick & roll", short: "P&R", key: "k" },
+  { tag: "pick_pop", row: "Action", label: "Pick & pop", short: "P&P", key: "y" },
+  { tag: "handoff", row: "Action", label: "Handoff", short: "DHO", key: "h", hint: "Dribble handoff" },
+  { tag: "drive_kick", row: "Action", label: "Drive & kick", short: "Kick", key: "a" },
   { tag: "post_up", row: "Action", label: "Post-up", short: "Post", key: "u" },
   { tag: "cut", row: "Action", label: "Cut", short: "Cut", key: "g" },
   { tag: "off_screen", row: "Action", label: "Off screen", short: "Screen", key: "e" },
@@ -34,6 +38,9 @@ export const PLAY_TAGS: TagInfo[] = [
   { tag: "drive_right", row: "Move", label: "Drove right", short: "Right", key: "r" },
   { tag: "crossover", row: "Move", label: "Crossover", short: "Cross", key: "x" },
   { tag: "spin", row: "Move", label: "Spin", short: "Spin", key: "q" },
+  { tag: "pull_up", row: "Move", label: "Pull-up jumper", short: "Pull-up", key: "j" },
+  { tag: "finish_left", row: "Move", label: "Finished left", short: "Fin. left", key: "1" },
+  { tag: "finish_right", row: "Move", label: "Finished right", short: "Fin. right", key: "2" },
   { tag: "vs_man", row: "Defense", label: "Vs man", short: "Man", key: "m" },
   { tag: "vs_zone", row: "Defense", label: "Vs zone", short: "Zone", key: "z" },
   { tag: "vs_press", row: "Defense", label: "Vs press", short: "Press", key: "v" },
@@ -69,6 +76,7 @@ export function customTags(tags: string[]): PlayTag[] {
 export const EXCLUSIVE: Partial<Record<PlayTag, PlayTag>> = {
   drive_left: "drive_right", drive_right: "drive_left", putback: "second_chance", second_chance: "putback",
   blob: "slob", slob: "blob", vs_man: "vs_zone", vs_zone: "vs_man",
+  pick_roll: "pick_pop", pick_pop: "pick_roll", finish_left: "finish_right", finish_right: "finish_left",
 };
 
 /** A row of event_tags. value 'no' means the coach took off a tag the Tally suggested. */
