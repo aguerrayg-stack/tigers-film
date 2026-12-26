@@ -9,6 +9,7 @@ import type { TallyEventRow } from "@/lib/tallyMatch";
 import type { ClipEvent, Game } from "@/lib/types";
 import { useTags } from "@/lib/useTags";
 import ClipPlayer from "./ClipPlayer";
+import WatchAndTag from "./WatchAndTag";
 import TagBar, { TagChips } from "./TagBar";
 
 type Side = "us" | "opp";
@@ -170,11 +171,11 @@ export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourN
         {saved && <p className="text-sm text-win">Saved {saved.n} clip{saved.n === 1 ? "" : "s"} to <Link className="underline" href={`/playlists/${saved.id}`}>{saved.name}</Link>.</p>}
         {(msg || error) && <p role="alert" className="text-sm text-amber-200">{msg ?? error}</p>}
         <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
-          <div className="space-y-3">
-            <ClipPlayer event={current} film={game} autoPlay={!!sel} />
+          <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} />}
+            position={list.length ? `${at + 1} of ${list.length}` : ""} onPrev={at > 0 ? () => setSel(list[at - 1].id) : undefined} onNext={next}>
             {current && <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach}
               onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />}
-          </div>
+          </WatchAndTag>
           <ul className="max-h-[460px] space-y-1 overflow-auto">
             {list.map((e) => (
               <li key={e.id}>

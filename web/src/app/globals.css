@@ -87,3 +87,6 @@ h1 { letter-spacing: -0.015em; }
 .card table tbody tr:hover { background: rgb(255 255 255 / 0.025); }
 
 html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
+
+/* The big view fills the screen itself; the player's own full screen would hide the tags. */
+[data-big] video::-webkit-media-controls-fullscreen-button { display: none; }

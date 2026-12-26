@@ -14,6 +14,7 @@ import { matchScorers, type ScorerMatch } from "@/lib/scorerMatch";
 import type { TallyEventRow } from "@/lib/tallyMatch";
 import { zoneOf } from "@/lib/shots";
 import ClipPlayer from "./ClipPlayer";
+import WatchAndTag from "./WatchAndTag";
 import TagBar, { TagChips } from "./TagBar";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
@@ -67,6 +68,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   const shown = filter === "removed" ? removed : events.filter((e) =>
     filter === "all" ? true : filter === "todo" ? !e.confirmed_at : e.side === filter);
   const current = allEvents.find((e) => e.id === sel && shown.includes(e)) ?? shown[0] ?? null;
+  const at = current ? shown.indexOf(current) : -1;
+  const next = at >= 0 && at < shown.length - 1 ? () => setSel(shown[at + 1].id) : undefined;
   const confirmed = events.filter((e) => e.confirmed_at).length;
   const matches = useMemo(() => new Map(matchScorers(allEvents, plays).map((m) => [m.eventId, m])), [allEvents, plays]);
 
@@ -370,17 +373,20 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
 
       {events.length > 0 && (
         <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
-          <div className="space-y-3">
-            <ClipPlayer event={current} film={game} autoPlay />
+          <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay />}
+            position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}>
             {current && !current.extra?.rejected && (
-              <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }}
-                onNext={shown.indexOf(current) < shown.length - 1 ? () => setSel(shown[shown.indexOf(current) + 1].id) : undefined} />
+              <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
             )}
             {tagError && <p role="alert" className="text-sm text-amber-200">{tagError}</p>}
             {current && <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick}
               sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
               tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)} />}
-          </div>
+            {last?.kind === "confirm" && (
+              <button className="btn-ghost hidden group-data-[big]:inline-flex" disabled={busy} onClick={undoLast}>↶ Undo confirm ({last.label})</button>
+            )}
+            {msg && <p className="hidden text-sm text-amber-200 group-data-[big]:block">{msg}</p>}
+          </WatchAndTag>
           <div className="space-y-2">
             <div className="flex gap-1 text-xs">
               {(["todo", ...(scouting ? ["opp", "us"] : ["us", "opp"]), "all", ...(removed.length ? ["removed"] : [])] as Filter[]).map((f) => (
