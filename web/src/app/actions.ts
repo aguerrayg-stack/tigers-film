@@ -50,13 +50,24 @@ export async function createGame(formData: FormData) {
   redirect(`/games/${data.id}`);
 }
 
+/** Add the final score to a game that was saved without one. */
+export async function saveScore(formData: FormData) {
+  const { supabase } = await coach();
+  const score = (k: string) => { const v = String(formData.get(k) ?? "").trim(); return /^\d{1,3}$/.test(v) ? Number(v) : null; };
+  const our_score = score("our_score"), opp_score = score("opp_score");
+  if (our_score == null || opp_score == null) throw new Error("Enter both scores.");
+  const { error } = await supabase.from("games").update({ our_score, opp_score }).eq("id", String(formData.get("id")));
+  if (error) throw new Error(error.message);
+  revalidatePath("/", "layout");
+}
+
 export async function deleteGame(formData: FormData) {
   const { supabase } = await coach();
   const id = String(formData.get("id"));
   const { error } = await supabase.from("games").delete().eq("id", id);
   if (error) throw new Error(error.message);
-  revalidatePath("/");
-  redirect("/");
+  revalidatePath("/", "layout");
+  redirect("/games");
 }
 
 export async function addPlayer(formData: FormData) {

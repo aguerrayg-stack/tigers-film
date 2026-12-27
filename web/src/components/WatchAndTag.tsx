@@ -57,7 +57,7 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext, 
         <div className={`min-w-0 space-y-3 ${big ? "lg:self-center" : ""}`}>{film}{below}</div>
         <div className={`mt-3 flex min-h-0 flex-col lg:mt-0 ${big ? "lg:max-h-[calc(100dvh-2rem)]" : "lg:max-h-[calc(100dvh-8.25rem)]"}`}>
           <div className="min-h-0 space-y-3 lg:overflow-y-auto">{children}</div>
-          <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 bg-background px-1 py-2.5 lg:static lg:pb-0">
+          <div className="sticky bottom-14 z-10 group-data-[big]:bottom-0 -mx-1 flex items-center gap-2 bg-background px-1 py-2.5 lg:static lg:pb-0">
             <button type="button" className="btn-ghost" disabled={!onPrev} onClick={onPrev}>‹ Back</button>
             <button type="button" className="btn-ghost" onClick={big ? close : open}
               title="Space plays or pauses. Esc closes full screen.">{big ? "Close full screen" : "Full screen"}</button>
