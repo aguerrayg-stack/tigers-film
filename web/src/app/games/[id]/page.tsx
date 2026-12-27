@@ -86,7 +86,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
       <div className="flex flex-wrap items-center gap-x-4 lg:flex-nowrap">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 pt-3 lg:py-2.5">
           <h1 className="min-w-0 text-2xl font-bold">
-            <Link href="/" aria-label="Back to games" className="mr-2 text-white/50 hover:text-accent">‹</Link>
+            <Link href="/games" aria-label="Back to games" className="mr-2 text-white/50 hover:text-accent">‹</Link>
             {scouting ? <>{g.opponent} <span className="font-normal text-white/50">vs {ourName}</span></> : <>{g.location === "away" ? "at " : "vs "}{g.opponent}</>}
           </h1>
           {has && (

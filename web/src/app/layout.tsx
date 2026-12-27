@@ -3,7 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Suspense } from "react";
 import Link from "next/link";
 import { getSession } from "@/lib/supabase/server";
-import NavLinks from "@/components/NavLinks";
+import NavLinks, { TabBar } from "@/components/NavLinks";
 import { Wordmark } from "@/components/Logo";
 import "./globals.css";
 
@@ -19,18 +19,24 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: "#070b14" };
 
 async function Nav() {
-  const { user, team } = await getSession();
+  const { user, team, role } = await getSession();
   return (
     <>
       {team && <NavLinks />}
-      <span className="ml-auto hidden truncate text-xs text-white/50 md:inline">{team?.name}</span>
+      <span className="ml-auto" />
       {user && (
-        <form action="/auth/signout" method="post" className="ml-auto shrink-0 md:ml-0">
+        <form action="/auth/signout" method="post" className="shrink-0">
           <button className="rounded-md px-2.5 py-1.5 text-white/60 transition hover:bg-white/5 hover:text-white">Sign out</button>
         </form>
       )}
+      {team && role === "coach" && <Link href="/games/new" className="btn-ghost shrink-0 py-1.5 font-semibold">+ Add</Link>}
     </>
   );
+}
+
+async function PhoneTabs() {
+  const { team } = await getSession();
+  return team && <TabBar />;
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -39,7 +45,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="flex min-h-full flex-col font-sans">
         <header className="sticky top-0 z-30 border-b border-line/80 bg-background/75 backdrop-blur-md">
           <div className="h-0.5 bg-gradient-to-r from-accent via-accent-2 to-transparent" />
-          <nav className="shell mx-auto flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-sm md:flex-nowrap">
+          <nav className="shell mx-auto flex items-center gap-x-3 px-4 py-2.5 text-sm">
             <Link href="/" className="mr-2 shrink-0" aria-label="War Room home"><Wordmark /></Link>
             <Suspense><Nav /></Suspense>
           </nav>
@@ -47,9 +53,11 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <main className="shell mx-auto w-full flex-1 px-4 py-8">
           <Suspense fallback={<p className="muted">Loading…</p>}>{children}</Suspense>
         </main>
-        <footer className="border-t border-line/60 py-4 text-center text-xs text-white/35">
+        <footer className="border-t border-line/60 pt-4 pb-20 text-center md:pb-4 text-xs text-white/35">
           War Room · Mercedes Tigers basketball
         </footer>
+        {/* Outside the header, whose blur would trap a fixed bar inside it. */}
+        <Suspense><PhoneTabs /></Suspense>
       </body>
     </html>
   );

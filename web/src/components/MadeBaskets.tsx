@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
@@ -402,7 +403,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
         below={<>
           <BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />
           <div className="flex flex-wrap items-center gap-2 group-data-[big]:hidden">
-            {isCoach && <button className="btn-ghost hidden lg:inline-flex" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>}
+            {!scouting && confirmed > 0 && <Link className="btn-ghost hidden lg:inline-flex" href="/playlists">Player playlists</Link>}
+            {scouting && isCoach && <button className="btn-ghost hidden lg:inline-flex" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>}
             {undoButton}
             {message}
           </div>

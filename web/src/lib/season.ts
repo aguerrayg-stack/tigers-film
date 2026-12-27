@@ -6,6 +6,11 @@ export function seasonFor(date: string | Date) {
   return `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
 }
 
+/** Today where the team plays, like 2026-12-27. The server's own clock runs on UTC, which is a day ahead in the evening. */
+export function today() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+}
+
 /** "Thu, Dec 10" for a stored date like 2026-12-10. */
 export function fmtDate(date: string) {
   return new Date(date + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
