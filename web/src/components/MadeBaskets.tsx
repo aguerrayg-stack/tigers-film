@@ -18,6 +18,8 @@ import ClipPlayer from "./ClipPlayer";
 import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
 import TagBar from "./TagBar";
+import Watch, { canWatch } from "./Watch";
+import { tagLabels } from "@/lib/clipTags";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
 
@@ -52,6 +54,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [watching, setWatching] = useState(false);
   const [last, setLast] = useState<LastAction | null>(null);
   const events = allEvents.filter((e) => !e.extra?.rejected);
   const removed = allEvents.filter((e) => e.extra?.rejected);
@@ -395,6 +398,19 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   ];
   const show = (f: Filter) => { setFilter(f); setSel(null); };
 
+  const watchable = shown.filter(canWatch);
+  // Takes the place of the tag buttons, whose keyboard letters would otherwise still be tagging.
+  if (watching && watchable.length) {
+    const leave = (id: string | null) => { setWatching(false); if (id) setSel(id); };
+    return (
+      <Watch start={current?.id} onClose={leave} onEdit={isCoach ? leave : undefined}
+        clips={watchable.map((e) => ({
+          event: e, who: (e.confirmed_at && e.extra?.scorer_label) || sideName(e), tags: tagLabels(e, tags.get(e.id) ?? []),
+          detail: [e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "", scoreAfter(e) && `score ${scoreAfter(e)}`].filter(Boolean).join(", "),
+        }))} />
+    );
+  }
+
   return (
     <section className="space-y-2" aria-label="Made baskets">
       {jobNote}
@@ -403,6 +419,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
         below={<>
           <BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />
           <div className="flex flex-wrap items-center gap-2 group-data-[big]:hidden">
+            {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching(true)}>Watch full screen</button>}
             {!scouting && confirmed > 0 && <Link className="btn-ghost hidden lg:inline-flex" href="/playlists">Player playlists</Link>}
             {scouting && isCoach && <button className="btn-ghost hidden lg:inline-flex" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>}
             {undoButton}

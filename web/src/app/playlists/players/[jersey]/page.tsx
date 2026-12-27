@@ -1,9 +1,10 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { io } from "next/cache";
 import { getSession } from "@/lib/supabase/server";
 import { loadBaskets, playersOf, rosterNames } from "@/lib/baskets";
+import { loadClipTags } from "@/lib/clipTags";
 import { currentSeason } from "@/lib/games";
+import PlayerHead from "@/components/PlayerHead";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
 
 export const metadata = { title: "Player playlist" };
@@ -22,15 +23,11 @@ export default async function PlayerPlaylist({ params }: PageProps<"/playlists/p
   ]);
   const p = playersOf(baskets.filter((e) => e.games.season === season), roster)[0];
   if (!p) notFound();
+  const tags = await loadClipTags(supabase, p.baskets.map((e) => e.game_id));
   return (
     <div data-wide className="space-y-3 pt-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Link href="/playlists" aria-label="Back to playlists" className="text-2xl leading-none text-white/50 hover:text-accent">‹</Link>
-        <span className="text-2xl font-bold text-accent tabular-nums">#{p.jersey}</span>
-        <h1 className="text-2xl font-bold">{p.name}</h1>
-        {!!count && <Link href={`/shots/players/${encodeURIComponent(jersey)}?season=${season}`} className="btn-ghost ml-auto py-1.5">Shot chart</Link>}
-      </div>
-      <PlaylistPlayer filters items={p.baskets.map((e) => ({ id: e.id, note: null, events: e }))} isCoach={false} />
+      <PlayerHead jersey={p.jersey} name={p.name} season={season} on="film" chart={!!count} />
+      <PlaylistPlayer filters tags={tags} items={p.baskets.map((e) => ({ id: e.id, note: null, events: e }))} isCoach={false} />
     </div>
   );
 }

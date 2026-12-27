@@ -60,7 +60,7 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext, 
           <div className="sticky bottom-14 z-10 group-data-[big]:bottom-0 -mx-1 flex items-center gap-2 bg-background px-1 py-2.5 lg:static lg:pb-0">
             <button type="button" className="btn-ghost" disabled={!onPrev} onClick={onPrev}>‹ Back</button>
             <button type="button" className="btn-ghost" onClick={big ? close : open}
-              title="Space plays or pauses. Esc closes full screen.">{big ? "Close full screen" : "Full screen"}</button>
+              title="Space plays or pauses. Esc closes full screen.">{big ? "Close full screen" : "Tag full screen"}</button>
             <button type="button" className="btn ml-auto px-6" disabled={!onNext} onClick={onNext}>Next › <kbd className="hidden font-mono text-[10px] text-black/60 sm:inline">N</kbd></button>
           </div>
         </div>

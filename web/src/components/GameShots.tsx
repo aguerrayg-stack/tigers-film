@@ -7,7 +7,7 @@ import { scorerKey } from "@/lib/scorers";
 import { fmtTime } from "@/lib/season";
 import { filmShots, teamZones, zoneOf, zonesOfLine, zonesOfShots, type FilmShot, type LocShot } from "@/lib/shots";
 import type { ClipEvent, Game, StatLine } from "@/lib/types";
-import ShotChart from "./ShotChart";
+import ShotChart, { SpotBars } from "./ShotChart";
 import ClipPlayer from "./ClipPlayer";
 
 type Who = { key: string; side: "us" | "opp"; label: string; line?: StatLine; jersey?: string | null };
@@ -128,9 +128,10 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
       )}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <section className="card">
-          <ShotChart title={`${current.label} · ${game.location === "away" ? "@" : "vs"} ${game.opponent}`} zones={zones}
-            unknown2a={unknown2a} shots={mine} attempts={spots} zoneShots={counted} placing={placing} onPlace={place} selected={sel} onSelect={setSel} />
+        <section className="min-w-0 space-y-4">
+          <ShotChart title={current.label} zones={zones} unknown2a={unknown2a} shots={mine} attempts={spots} zoneShots={counted}
+            placing={placing} onPlace={place} selected={sel} onSelect={(id) => setSel(id || null)} />
+          <div className="rounded-2xl bg-panel p-4"><SpotBars zones={zones} shots={counted} /></div>
         </section>
 
         <section className="card space-y-3">
@@ -142,8 +143,7 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
           )}
           {spots.length > 0 && (
             <p className="text-sm text-white/70">
-              Every dot and × is a shot the manager placed in the Tiger Tally app ({spots.length} shots, {spots.filter((s) => s.made).length} made).
-              Zones are counted from those spots{current.line ? "; the box score above it is unchanged" : ""}.
+              {spots.length} shots placed in the Tiger Tally app, {spots.filter((s) => s.made).length} made. Every shot shows them one by one.
             </p>
           )}
           <div>
@@ -151,7 +151,7 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
             <p className="muted">
               {mine.length} of {tallyMakes} made field goals in the Tally are confirmed on film
               {mine.length ? `, ${mine.filter((s) => s.x != null).length} placed on the court` : ""}.
-              {mine.length < tallyMakes && " Confirm more on the game page's made-baskets screen."}
+              {mine.length < tallyMakes && " Confirm more on the Film tab."}
             </p>
           </div>
           {selectedEvent && <ClipPlayer event={selectedEvent} film={game} autoPlay />}

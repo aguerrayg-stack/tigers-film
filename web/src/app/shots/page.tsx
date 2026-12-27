@@ -1,15 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { io } from "next/cache";
+import { rosterNames } from "@/lib/baskets";
 import { getSession } from "@/lib/supabase/server";
-import { seasonFor } from "@/lib/season";
+import { fmtDate, seasonFor } from "@/lib/season";
 import { loadSeason, seasonGames } from "@/lib/seasonShots";
 import { ZONES, addZones, emptyZones, filmShots, fmtPct, teamZones, zonesOfLine, zonesOfShots, type ZoneTotals } from "@/lib/shots";
-import ShotChart from "@/components/ShotChart";
+import SeasonChart from "@/components/SeasonChart";
 
 export const metadata = { title: "Shot charts" };
 
 const ma = (z: { m: number; a: number }) => `${z.m}-${z.a}`;
+const SHORT = { rim: "Rim", mid: "Mid", three: "3PT" } as const;
 
 export default async function SeasonShots({ searchParams }: PageProps<"/shots">) {
   const { supabase, team } = await getSession();
@@ -17,7 +19,7 @@ export default async function SeasonShots({ searchParams }: PageProps<"/shots">)
   const sp = await searchParams;
   await io(); // the default season depends on today's date
   const season = typeof sp.season === "string" ? sp.season : seasonFor(new Date());
-  const { seasons, lines, events, located, hudl } = await loadSeason(supabase, team.id, season);
+  const [{ seasons, lines, events, located, hudl }, names] = await Promise.all([loadSeason(supabase, team.id, season), rosterNames(supabase, team.id, season)]);
   const games = seasonGames(lines, located, hudl);
   const ourName = team.short_name || team.name;
 
@@ -69,76 +71,74 @@ export default async function SeasonShots({ searchParams }: PageProps<"/shots">)
   const locatedGames = perGame.filter((g) => g.u.located).length;
   const hudlGames = perGame.filter((g) => g.u.hudl || g.o.hudl).length;
 
+  // Attempts counted by spot: the ones placed on the court, plus Hudl's zones for games without them.
+  const bySpot = (side: "us" | "opp") => {
+    const from = new Set(perGame.filter((g) => (side === "us" ? g.u : g.o).hudl).map((g) => g.game.id));
+    return [...located.filter((s) => s.side === side), ...hudl.filter((s) => s.side === side && from.has(s.game_id))];
+  };
+  const side = (label: string, k: "us" | "opp") => ({
+    label, zones: k === "us" ? us : opp, unknown2a: k === "us" ? usUnknown : oppUnknown,
+    attempts: located.filter((s) => s.side === k), zoneShots: bySpot(k), shots: shots.filter((s) => s.side === k),
+  });
+  const allSeasons = [...new Set([season, ...seasons])];
+
   return (
-    <div className="space-y-6">
+    <div data-wide className="space-y-4 pt-4">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-2xl font-bold">Season shot charts</h1>
-        <form className="ml-auto flex items-center gap-2 text-sm">
-          <select name="season" defaultValue={season} className="input w-auto py-1">
-            {[...new Set([season, ...seasons])].map((s) => <option key={s}>{s}</option>)}
-          </select>
-          <button className="btn-ghost py-1">Show</button>
-        </form>
+        <h1 className="text-2xl font-bold">Shot charts</h1>
+        <span className="muted">{season}, {games.length} game{games.length === 1 ? "" : "s"}</span>
+        {allSeasons.length > 1 && (
+          <form className="ml-auto flex items-center gap-2 text-sm">
+            <select name="season" aria-label="Season" defaultValue={season} className="input w-auto py-1">
+              {allSeasons.map((s) => <option key={s}>{s}</option>)}
+            </select>
+            <button className="btn-ghost py-1">Show</button>
+          </form>
+        )}
       </div>
-      {!games.length && <p className="card muted">No Tiger Tally files imported for {season} yet. Import them on each game, or several at once on the Import page.</p>}
-      {locatedGames > 0 && <p className="muted">{locatedGames} of {games.length} games have every shot placed on the court (Tiger Tally app). Those games count zones from the spots{hudlGames ? `; ${hudlGames} more from Hudl's shot chart zones` : ""}; the rest from the box score.</p>}
-
-      {games.length > 0 && (
+      {!games.length ? <p className="rounded-2xl bg-panel p-4 muted">No stats for {season} yet. Add a Tiger Tally file on a game&apos;s Setup tab, or <Link href="/import" className="text-accent hover:underline">import several at once</Link>.</p> : (
         <>
-          <div className="grid gap-4 lg:grid-cols-2">
-            <section className="card">
-              <ShotChart title={`${ourName} · ${games.length} game${games.length > 1 ? "s" : ""}`} zones={us} unknown2a={usUnknown}
-                shots={shots.filter((s) => s.side === "us")} attempts={located.filter((s) => s.side === "us")} />
-            </section>
-            <section className="card">
-              <ShotChart title="Opponents against us" zones={opp} unknown2a={oppUnknown} shots={shots.filter((s) => s.side === "opp")} attempts={located.filter((s) => s.side === "opp")} />
-            </section>
-          </div>
-
-          <section className="card overflow-x-auto">
-            <h2 className="mb-2 font-semibold">Players</h2>
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs text-white/60">
-                <tr><th className="py-1">#</th><th>Player</th><th className="text-right">GP</th><th className="text-right">PTS</th>
-                  <th className="text-right">Rim</th><th className="text-right">Mid</th><th className="text-right">3PT</th><th className="text-right">Rim share</th></tr>
-              </thead>
-              <tbody className="font-mono">
-                {roster.map((p) => {
-                  const att = ZONES.reduce((s, z) => s + p.zones[z].a, 0);
-                  return (
-                    <tr key={p.jersey} className="border-t border-line">
-                      <td className="py-1">{p.jersey}</td>
-                      <td className="font-sans"><Link className="hover:text-accent" href={`/shots/players/${encodeURIComponent(p.jersey)}?season=${season}`}>{p.name}</Link></td>
-                      <td className="text-right">{p.games.size}</td><td className="text-right">{p.pts || "–"}</td>
-                      {ZONES.map((z) => <td key={z} className="text-right">{ma(p.zones[z])} <span className="text-white/50">{fmtPct(p.zones[z])}</span></td>)}
-                      <td className="text-right">{att ? `${Math.round((p.zones.rim.a / att) * 100)}%` : "–"}</td>
+          <SeasonChart sides={[side(ourName, "us"), side("Opponents", "opp")]}>
+            <section className="overflow-x-auto rounded-2xl bg-panel p-4">
+              <table className="w-full text-sm tabular-nums">
+                <thead className="text-xs text-white/60">
+                  <tr><th className="pb-1.5 text-left text-base font-bold text-white">Our players</th>{ZONES.map((z) => <th key={z} className="pb-1.5 pl-3 text-right font-normal">{SHORT[z]}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {roster.map((p) => (
+                    <tr key={p.jersey} className="border-t border-line hover:bg-white/[0.03]">
+                      <td className="py-1.5"><Link className="font-semibold hover:text-accent" href={`/shots/players/${encodeURIComponent(p.jersey)}?season=${season}`}><span className="inline-block w-9 text-accent">#{p.jersey}</span>{names.get(p.jersey) ?? p.name}</Link></td>
+                      {ZONES.map((z) => <td key={z} className="pl-3 text-right whitespace-nowrap">{ma(p.zones[z])} <span className="inline-block w-9 text-white/55">{fmtPct(p.zones[z])}</span></td>)}
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </section>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          </SeasonChart>
 
-          <section className="card overflow-x-auto">
-            <h2 className="mb-2 font-semibold">Game by game</h2>
-            <table className="w-full text-sm">
-              <thead className="text-left text-xs text-white/60">
-                <tr><th className="py-1">Date</th><th>Opponent</th>
-                  {ZONES.map((z) => <th key={z} className="text-right">Us {z === "three" ? "3PT" : z === "rim" ? "rim" : "mid"}</th>)}
-                  {ZONES.map((z) => <th key={`o${z}`} className="text-right">Them {z === "three" ? "3PT" : z === "rim" ? "rim" : "mid"}</th>)}</tr>
-              </thead>
-              <tbody className="font-mono">
-                {perGame.map(({ game, u: { zones: u }, o: { zones: o } }) => (
-                  <tr key={game.id} className="border-t border-line">
-                    <td className="py-1">{game.game_date}</td>
-                    <td className="font-sans"><Link className="hover:text-accent" href={`/games/${game.id}/shots`}>{game.location === "away" ? "@ " : "vs "}{game.opponent}</Link></td>
-                    {ZONES.map((z) => <td key={z} className="text-right">{ma(u[z])}</td>)}
-                    {ZONES.map((z) => <td key={`o${z}`} className="text-right">{ma(o[z])}</td>)}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+          <details>
+            <summary className="cursor-pointer text-white/60 hover:text-white">Game by game</summary>
+            <div className="mt-3 overflow-x-auto rounded-2xl bg-panel p-4">
+              <table className="w-full text-sm tabular-nums">
+                <thead className="text-left text-xs text-white/60">
+                  <tr><th className="pb-1.5">Date</th><th>Opponent</th>
+                    {ZONES.map((z) => <th key={z} className="pl-3 text-right">Us {SHORT[z].toLowerCase()}</th>)}
+                    {ZONES.map((z) => <th key={`o${z}`} className="pl-3 text-right">Them {SHORT[z].toLowerCase()}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {perGame.map(({ game, u: { zones: u }, o: { zones: o } }) => (
+                    <tr key={game.id} className="border-t border-line">
+                      <td className="py-1.5 pr-3 whitespace-nowrap text-white/60">{fmtDate(game.game_date)}</td>
+                      <td className="whitespace-nowrap"><Link className="font-semibold hover:text-accent" href={`/games/${game.id}?tab=shots`}>{game.location === "away" ? "at " : "vs "}{game.opponent}</Link></td>
+                      {ZONES.map((z) => <td key={z} className="pl-3 text-right">{ma(u[z])}</td>)}
+                      {ZONES.map((z) => <td key={`o${z}`} className="pl-3 text-right">{ma(o[z])}</td>)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+          <p className="text-xs text-white/50">Shots come from the Tiger Tally app in {locatedGames} of {games.length} games{hudlGames ? `, Hudl's zones in ${hudlGames}` : ""}, and the box score in the rest.</p>
         </>
       )}
     </div>

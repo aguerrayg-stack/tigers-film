@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtTime } from "@/lib/season";
 import type { ClipEvent } from "@/lib/types";
 import ClipPlayer from "./ClipPlayer";
+import Watch, { canWatch } from "./Watch";
 
 type Item = { id: string; note: string | null; events: ClipEvent & { games: { opponent: string; game_date: string; film_source: string | null; film_url: string | null } } };
 
@@ -14,14 +15,15 @@ type Kind = (typeof KINDS)[number][0];
 const kindOf = (e: ClipEvent): Kind => (e.type === "ft_made" ? "ft" : e.points === 3 ? "three" : "two");
 
 /** Plays clips one after another, with the list beside the film, split by game. */
-export default function PlaylistPlayer({ items, isCoach, filters = false }: {
-  items: Item[]; isCoach: boolean; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean;
+export default function PlaylistPlayer({ items, isCoach, filters = false, tags = {} }: {
+  items: Item[]; isCoach: boolean; /** Tag names by event id. */ tags?: Record<string, string[]>; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean;
 }) {
   const router = useRouter();
   const [i, setI] = useState(0);
   const [auto, setAuto] = useState(true);
   const [kind, setKind] = useState<Kind>("all");
   const [game, setGame] = useState("");
+  const [watching, setWatching] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const shown = items.filter((it) => (!game || it.events.game_id === game) && (kind === "all" || kindOf(it.events) === kind));
@@ -57,6 +59,18 @@ export default function PlaylistPlayer({ items, isCoach, filters = false }: {
     return it.events.points === 3 ? "Three" : it.events.extra?.play === "and_one" ? "And-one" : "Two";
   };
 
+  const watchable = shown.filter((it) => canWatch(it.events));
+  if (watching && watchable.length) {
+    return (
+      <Watch start={cur?.events.id} onClose={(id) => { setWatching(false); const n = shown.findIndex((it) => it.events.id === id); if (n >= 0) setI(n); }}
+        clips={watchable.map((it) => ({
+          event: it.events, tags: tags[it.events.id] ?? [],
+          who: it.events.extra?.scorer_label ?? it.events.title ?? "Clip",
+          detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", it.note ?? ""].filter(Boolean).join(", "),
+        }))} />
+    );
+  }
+
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="min-w-0 space-y-3">
@@ -66,10 +80,12 @@ export default function PlaylistPlayer({ items, isCoach, filters = false }: {
             <div className="flex flex-wrap items-center gap-2">
               <button className="btn-ghost" disabled={at === 0} onClick={() => setI(at - 1)}>Back</button>
               <button className="btn" disabled={at === shown.length - 1} onClick={() => setI(at + 1)}>Next</button>
+              {watchable.length > 0 && <button type="button" className="btn-ghost" onClick={() => setWatching(true)}>Watch full screen</button>}
               <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}</span></p>
               <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
               {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
             </div>
+            {!!tags[cur.events.id]?.length && <p className="flex flex-wrap gap-1.5">{tags[cur.events.id].map((t) => <span key={t} className="chip">{t}</span>)}</p>}
             {cur.note && <p className="text-accent">{cur.note}</p>}
             {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}
           </>
