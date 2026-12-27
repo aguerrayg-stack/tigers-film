@@ -93,7 +93,7 @@ export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourN
     return (
       <section className="card space-y-1">
         <h2 className="text-lg font-semibold">Play types</h2>
-        <p className="muted">Play types go on made baskets, and this game has none yet. Link the film, then press Find made baskets on the Overview tab.</p>
+        <p className="muted">Play types go on made baskets, and this game has none yet. Link the film, then press Find made baskets on the Setup tab.</p>
       </section>
     );
   }
@@ -122,7 +122,7 @@ export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourN
                   <span className={`block h-full rounded-full ${g.key === "none" ? "bg-white/25" : "bg-accent"}`} style={{ width: `${total ? (g.pts / total) * 100 : 0}%` }} />
                 </span>
                 <span className="w-14 text-right font-mono tabular-nums">{g.pts} pts</span>
-                <span className="w-16 text-right font-mono text-xs text-white/55 tabular-nums">{g.n} score{g.n === 1 ? "" : "s"}</span>
+                <span className="w-20 text-right font-mono text-xs whitespace-nowrap text-white/55 tabular-nums">{g.n} score{g.n === 1 ? "" : "s"}</span>
               </button>
             </li>
           ))}

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { customTags, EXCLUSIVE, tagsByEvent, type PlayTag, type TagRow } from "./playTags";
+import { customTags, EXCLUSIVE, tagRank, tagsByEvent, type PlayTag, type TagRow } from "./playTags";
 import type { TallyEventRow } from "./tallyMatch";
 import type { ClipEvent } from "./types";
 
@@ -11,7 +11,9 @@ export function useTags(events: ClipEvent[], plays: TallyEventRow[], initial: Ta
   const [rows, setRows] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const tags = useMemo(() => tagsByEvent(events, plays, rows), [events, plays, rows]);
-  const custom = useMemo(() => customTags([...teamTags, ...rows.map((r) => r.tag)]), [teamTags, rows]);
+  // Most-used first, ranked once when the page opens so buttons don't move while the coach is tapping.
+  const [rank] = useState(() => tagRank(teamTags));
+  const custom = useMemo(() => customTags([...teamTags, ...rows.map((r) => r.tag)], rank), [teamTags, rows, rank]);
 
   async function toggle(eventId: string, tag: PlayTag) {
     const has = (t: PlayTag) => !!tags.get(eventId)?.some((x) => x.tag === t);

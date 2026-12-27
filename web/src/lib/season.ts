@@ -6,6 +6,11 @@ export function seasonFor(date: string | Date) {
   return `${start}-${String((start + 1) % 100).padStart(2, "0")}`;
 }
 
+/** "Thu, Dec 10" for a stored date like 2026-12-10. */
+export function fmtDate(date: string) {
+  return new Date(date + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
 export function fmtTime(s: number | null | undefined) {
   if (s == null) return "";
   const t = Math.max(0, Math.round(s));

@@ -15,7 +15,8 @@ import type { TallyEventRow } from "@/lib/tallyMatch";
 import { zoneOf } from "@/lib/shots";
 import ClipPlayer from "./ClipPlayer";
 import WatchAndTag from "./WatchAndTag";
-import TagBar, { TagChips } from "./TagBar";
+import BasketStrip from "./BasketStrip";
+import TagBar from "./TagBar";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
 
@@ -39,12 +40,13 @@ const NO_NAMES: string[] = [];
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES }: {
+export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES, view = "film" }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; readJob?: EngineJob | null; ourName: string; isCoach: boolean;
   plays?: TallyEventRow[]; hudl?: HudlMake[]; oppRoster?: OppPlayer[]; tagRows?: TagRow[]; teamTags?: string[];
+  /** The clips to watch and tag, or the buttons that find and fill in baskets. */ view?: "film" | "setup";
 }) {
   const router = useRouter();
-  const [filter, setFilter] = useState<Filter>("todo");
+  const [filter, setFilter] = useState<Filter>(() => allEvents.some((e) => !e.confirmed_at && !e.extra?.rejected) ? "todo" : game.kind === "scouting" ? "opp" : "us");
   const [sel, setSel] = useState<string | null>(null);
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -64,6 +66,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   const scorers = useMemo(() => scorersFrom(stats, game.opponent, oppRoster), [stats, game.opponent, oppRoster]);
   const { tags, custom, toggle, error: tagError } = useTags(allEvents, plays, tagRows, teamTags);
   const scouting = game.kind === "scouting";
+  const tagged = useMemo(() => new Set([...tags].filter(([, t]) => t.length).map(([id]) => id)), [tags]);
   const left = useMemo(() => remaining(scorers, events), [scorers, events]);
   const shown = filter === "removed" ? removed : events.filter((e) =>
     filter === "all" ? true : filter === "todo" ? !e.confirmed_at : e.side === filter);
@@ -321,34 +324,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   const scoreAfter = (e: ClipEvent) =>
     e.extra?.score_us == null ? "" : scouting ? `${e.extra.score_opp}-${e.extra.score_us}` : `${e.extra.score_us}-${e.extra.score_opp}`;
 
-  return (
-    <section className="card space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-lg font-semibold">Made baskets <span className="muted">({confirmed}/{events.length} confirmed)</span></h2>
-        {isCoach && (
-          <div className="ml-auto flex gap-2">
-            {last && (
-              <button className="btn-ghost" disabled={busy} onClick={undoLast}>
-                ↶ Undo {last.kind === "confirm" ? `confirm (${last.label})` : last.kind === "split" ? "split"
-                  : last.kind === "tally" ? `fill (${last.ids.length})` : "\"Not a basket\""}
-              </button>
-            )}
-            <button className="btn-ghost" disabled={busy || running || game.film_source !== "mac"} onClick={findMakes}>
-              {events.length ? "Find again" : "Find made baskets"}
-            </button>
-            {events.some((e) => !e.confirmed_at) && game.film_source === "mac" && (
-              <button className="btn-ghost" disabled={busy || running || reading} onClick={readScorers}
-                title="Your Mac finds each shooter and reads their jersey number. It can take an hour or more.">
-                Read scorers from film
-              </button>
-            )}
-            {(plays.length > 0 || events.some((e) => e.extra?.board_jersey || e.extra?.film_jersey)) && (
-              <button className="btn-ghost" disabled={busy || running} onClick={() => fillFromTally()}>Fill in scorers</button>
-            )}
-            <button className="btn" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>
-          </div>
-        )}
-      </div>
+  const jobNote = (
+    <>
       {running && (
         <p className="text-sm text-sky-300">
           Your Mac is reading the scoreboard and cutting clips… {Math.round((job?.progress ?? 0) * 100)}%
@@ -360,78 +337,113 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
             : `Your Mac is reading jerseys in the film… ${Math.round((readJob?.progress ?? 0) * 100)}%. This can take an hour or more. Keep it plugged in with the lid open; you can keep working here.`}
         </p>
       )}
-      {readJob && !reading && readJob.message && events.some((e) => !e.confirmed_at) && (
-        <p className={`text-xs ${readJob.status === "error" ? "text-amber-300" : "text-white/60"}`}>{readJob.message}</p>
-      )}
-      {!events.length && !running && (
+    </>
+  );
+  const undoButton = isCoach && last && (
+    <button className="btn-ghost" disabled={busy} onClick={undoLast}>
+      ↶ Undo {last.kind === "confirm" ? `confirm (${last.label})` : last.kind === "split" ? "split"
+        : last.kind === "tally" ? `fill (${last.ids.length})` : "\"Not a basket\""}
+    </button>
+  );
+  const message = msg && <p role="status" className="text-sm text-amber-200">{msg}</p>;
+
+  // Setup tab: everything the Mac and the Tally do to the baskets, and the check against the box score.
+  if (view === "setup") {
+    return (
+      <section className="card space-y-3">
+        <h2 className="text-lg font-semibold">Made baskets <span className="muted">({confirmed}/{events.length} confirmed)</span></h2>
         <p className="muted">
-          {game.film_source === "mac"
-            ? "No made baskets yet. Press Find made baskets and your Mac reads the scoreboard in the film."
+          {events.length ? "The clips are on the Film tab. These run on your Mac or fill in from your Tally."
+            : game.film_source === "mac" ? "No made baskets yet. Press Find made baskets and your Mac reads the scoreboard in the film."
             : "Link the game film from your Mac first."}
         </p>
-      )}
+        {isCoach && (
+          <div className="flex flex-wrap gap-2">
+            <button className={events.length ? "btn-ghost" : "btn"} disabled={busy || running || game.film_source !== "mac"} onClick={findMakes}>
+              {events.length ? "Find again" : "Find made baskets"}
+            </button>
+            {events.some((e) => !e.confirmed_at) && game.film_source === "mac" && (
+              <button className="btn-ghost" disabled={busy || running || reading} onClick={readScorers}
+                title="Your Mac finds each shooter and reads their jersey number. It can take an hour or more.">
+                Read scorers from film
+              </button>
+            )}
+            {(plays.length > 0 || events.some((e) => e.extra?.board_jersey || e.extra?.film_jersey)) && (
+              <button className="btn-ghost" disabled={busy || running} onClick={() => fillFromTally()}>Fill in scorers</button>
+            )}
+            {confirmed > 0 && <button className="btn-ghost" disabled={busy} onClick={makePlaylists}>Make player playlists</button>}
+            {undoButton}
+          </div>
+        )}
+        {jobNote}
+        {readJob && !reading && readJob.message && events.some((e) => !e.confirmed_at) && (
+          <p className={`text-xs ${readJob.status === "error" ? "text-amber-300" : "text-white/60"}`}>{readJob.message}</p>
+        )}
+        {message}
+        {events.length > 0 && !running && !scouting && <StatCheck events={allEvents} stats={stats} hudl={hudl} />}
+      </section>
+    );
+  }
 
-      {events.length > 0 && (
-        <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
-          <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay />}
-            position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}>
-            {current && !current.extra?.rejected && (
+  const count = (f: Filter) => (f === "todo" ? events.length - confirmed : f === "all" ? events.length : f === "removed" ? removed.length : events.filter((e) => e.side === f).length);
+  const filters: [Filter, string][] = [
+    ...(scouting ? [["opp", game.opponent], ["us", ourName]] : [["us", ourName], ["opp", game.opponent]]) as [Filter, string][],
+    ...(count("todo") || filter === "todo" ? [["todo", "To check"]] as [Filter, string][] : []),
+    ["all", "All"],
+    ...(removed.length ? [["removed", "Not baskets"]] as [Filter, string][] : []),
+  ];
+  const show = (f: Filter) => { setFilter(f); setSel(null); };
+
+  return (
+    <section className="space-y-2" aria-label="Made baskets">
+      {jobNote}
+      <WatchAndTag side film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
+        position="" onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
+        below={<>
+          <BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />
+          <div className="flex flex-wrap items-center gap-2 group-data-[big]:hidden">
+            {isCoach && <button className="btn-ghost hidden lg:inline-flex" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>}
+            {undoButton}
+            {message}
+          </div>
+        </>}>
+        <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which baskets">
+          {filters.map(([f, label]) => (
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => show(f)}
+              className={`seg ${filter === f ? "seg-on" : f === "todo" && count(f) ? "text-amber-300" : ""}`}>
+              {label} <span className="tabular-nums opacity-70">{count(f)}</span>
+            </button>
+          ))}
+        </div>
+        {current ? (
+          <div className="space-y-3 rounded-xl bg-panel p-3.5">
+            <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick} position={`Basket ${at + 1} of ${shown.length}`}
+              sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
+              tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)} />
+            {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
             )}
             {tagError && <p role="alert" className="text-sm text-amber-200">{tagError}</p>}
-            {current && <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick}
-              sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
-              tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)} />}
-            {last?.kind === "confirm" && (
-              <button className="btn-ghost hidden group-data-[big]:inline-flex" disabled={busy} onClick={undoLast}>↶ Undo confirm ({last.label})</button>
-            )}
-            {msg && <p className="hidden text-sm text-amber-200 group-data-[big]:block">{msg}</p>}
-          </WatchAndTag>
-          <div className="space-y-2">
-            <div className="flex gap-1 text-xs">
-              {(["todo", ...(scouting ? ["opp", "us"] : ["us", "opp"]), "all", ...(removed.length ? ["removed"] : [])] as Filter[]).map((f) => (
-                <button key={f} onClick={() => setFilter(f)}
-                  className={`rounded px-2 py-1 ${filter === f ? "bg-accent text-black" : "bg-white/5 hover:bg-white/10"}`}>
-                  {f === "todo" ? "To check" : f === "us" ? ourName : f === "opp" ? game.opponent : f === "removed" ? `Not baskets (${removed.length})` : "All"}
-                </button>
-              ))}
-            </div>
-            <ul className="max-h-[460px] space-y-1 overflow-auto">
-              {shown.map((e) => (
-                <li key={e.id}>
-                  <button onClick={() => setSel(e.id)}
-                    className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm ${e.id === current?.id ? "bg-accent/20" : "hover:bg-white/5"}`}>
-                    <span className="w-6 text-xs text-white/50">Q{e.period ?? "?"}</span>
-                    <span className="w-12 font-mono text-xs text-white/60">{fmtTime(e.t_event_s ?? e.t_start_s)}</span>
-                    <span className={`w-7 font-semibold ${e.side === (scouting ? "opp" : "us") ? "text-accent" : "text-white/70"}`}>+{e.points}</span>
-                    <span className="min-w-0 flex-1 truncate">{e.confirmed_at ? e.extra?.scorer_label : sideName(e)}</span>
-                    <TagChips tags={tags.get(e.id) ?? []} />
-                    <span className="ml-auto font-mono text-xs text-white/50">{scoreAfter(e)}</span>
-                    {e.confirmed_at ? <span className="text-emerald-400">✓</span>
-                      : (e.confidence ?? 1) < 0.7 ? <span title="Scoreboard was dark, check this one" className="text-amber-300">!</span> : null}
-                  </button>
-                </li>
-              ))}
-              {!shown.length && <li className="muted">Nothing here.</li>}
-            </ul>
           </div>
-        </div>
-      )}
-      {events.length > 0 && !running && !scouting && (
-        <StatCheck events={allEvents} stats={stats} hudl={hudl} />
-      )}
-      {msg && <p className="text-sm text-amber-200">{msg}</p>}
+        ) : (
+          <div className="space-y-2 rounded-xl bg-panel p-3.5">
+            <p className="font-semibold">{filter === "todo" ? "Every basket is checked." : "No baskets here."}</p>
+            {filter === "todo" && <button className="btn-ghost" onClick={() => show(scouting ? "opp" : "us")}>Show {scouting ? game.opponent : ourName}&apos;s baskets</button>}
+          </div>
+        )}
+        <div className="hidden space-y-2 group-data-[big]:block">{last?.kind === "confirm" && undoButton}{message}</div>
+      </WatchAndTag>
     </section>
   );
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer }: {
+function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer, position }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; scoreAfter: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
   onSplit: (e: ClipEvent, first: number) => void; onPutBack: (e: ClipEvent) => void;
-  tally: ScorerMatch | null; tallyScorer: (m: ScorerMatch) => Scorer;
+  tally: ScorerMatch | null; tallyScorer: (m: ScorerMatch) => Scorer; /** Where this basket is in the list. */ position: string;
 }) {
   const { likely: likelyAll, rest: restAll, best } = suggest(e, scorers, left);
   const fromTally = tally?.jersey ? tallyScorer(tally) : null;
@@ -459,12 +471,18 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
   };
 
   return (
-    <div className="space-y-2 rounded-lg border border-line p-3">
-      <p className="text-sm">
-        <span className="font-semibold">{sideName} +{e.points}</span>
-        {scoreAfter && <span className="muted"> · score after {scoreAfter}</span>}
-        <span className="muted"> · Q{e.period ?? "?"} · film {fmtTime(e.t_event_s)}</span>
-      </p>
+    <div className="space-y-2">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] text-white/60">
+            {position} · Q{e.period ?? "?"} · film {fmtTime(e.t_event_s)}{scoreAfter && ` · ${scoreAfter}`}
+          </p>
+          <p className="text-xl font-bold tracking-tight">{e.confirmed_at && e.extra?.scorer_label ? e.extra.scorer_label : sideName}, +{e.points}</p>
+        </div>
+        {isCoach && e.confirmed_at && !e.extra?.rejected && (
+          <button className="btn-ghost py-1.5" disabled={busy} title="Take back this scorer and pick again" onClick={() => onUndo(e)}>Change</button>
+        )}
+      </div>
       {hidden > 4 && (
         <p className="text-xs text-amber-300">The scoreboard was dark for {Math.round(hidden)} s before this, so the clip is longer than usual.</p>
       )}
@@ -491,12 +509,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
           <button className="btn" disabled={busy} onClick={() => onSplit(e, first)}>Split</button>
         </div>
       )}
-      {e.extra?.rejected ? null : e.confirmed_at ? (
-        <div className="flex items-center gap-3 text-sm">
-          <span className="text-emerald-400">✓ {e.extra?.scorer_label}</span>
-          {isCoach && <button className="btn-ghost" onClick={() => onUndo(e)}>Undo confirm</button>}
-        </div>
-      ) : isCoach ? (
+      {!e.extra?.rejected && !e.confirmed_at && isCoach ? (
         <div className="space-y-2">
           <div className="flex gap-2">
             <select className="input" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
@@ -518,7 +531,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
               )}
             </select>
             {byNumber && (
-              <input className="input w-24 shrink-0 font-mono" inputMode="numeric" maxLength={2} aria-label="Or type a jersey number" placeholder="or #"
+              <input className="input w-16 shrink-0 font-mono" inputMode="numeric" maxLength={2} aria-label="Or type a jersey number" placeholder="or #"
                 value={num} onChange={(ev) => setNum(ev.target.value.replace(/\D/g, ""))}
                 onKeyDown={(ev) => { if (ev.key === "Enter" && typed && !busy) onConfirm(e, typed, play); }} />
             )}

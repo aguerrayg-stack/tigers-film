@@ -60,6 +60,11 @@ h1 { letter-spacing: -0.015em; }
   .label { @apply mb-1 block text-xs font-medium tracking-wide text-white/60 uppercase; }
   .muted { @apply text-sm text-white/60; }
   .eyebrow { @apply text-[11px] font-semibold tracking-[0.18em] text-accent uppercase; }
+  /* Pages are a readable column, unless one asks for the whole window with data-wide. */
+  .shell { max-width: 72rem; }
+  body:has([data-wide]) .shell { max-width: 96rem; }
+  .seg { @apply rounded-lg px-2.5 py-1.5 whitespace-nowrap text-white/60 transition hover:bg-white/5 hover:text-white; }
+  .seg-on { @apply bg-white/10 font-semibold text-white hover:bg-white/10; }
   .chip { @apply inline-flex items-center rounded-full border border-line bg-white/5 px-2 py-0.5 text-xs text-white/70; }
   .nav-link { @apply rounded-md px-2.5 py-1.5 whitespace-nowrap text-white/70 transition hover:bg-white/5 hover:text-white; }
   .nav-link-active { @apply bg-accent/15 text-accent hover:bg-accent/20 hover:text-accent; }
@@ -85,6 +90,9 @@ h1 { letter-spacing: -0.015em; }
 /* Tables read better with a quiet header row and hover. */
 .card table thead th { color: rgb(255 255 255 / 0.55); font-weight: 600; }
 .card table tbody tr:hover { background: rgb(255 255 255 / 0.025); }
+
+/* Outside the layers so it beats the padding utilities. */
+body:has([data-wide]) main.shell { padding-top: 0; }
 
 html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
 

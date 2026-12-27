@@ -6,8 +6,10 @@ import { useEffect, useRef, useState } from "react";
  * The clip with its tags and scorer. Normally stacked in the page; in the big view the film fills
  * the screen with everything to tap beside it, so a coach never has to leave the film to tag.
  */
-export default function WatchAndTag({ film, children, position, onPrev, onNext }: {
+export default function WatchAndTag({ film, children, position, onPrev, onNext, side = false, below }: {
   film: React.ReactNode; children: React.ReactNode; position: string; onPrev?: () => void; onNext?: () => void;
+  /** Film and tags beside each other in the page too, with the step buttons under the tags. */ side?: boolean;
+  /** Goes under the film when side is on. */ below?: React.ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [big, setBig] = useState(false);
@@ -46,6 +48,25 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext }
       window.removeEventListener("keydown", onKey);
     };
   }, [big]);
+
+  if (side) {
+    return (
+      <div ref={box} data-big={big || undefined} data-side
+        className={big ? "group fixed inset-0 z-50 flex flex-col overflow-y-auto bg-background p-3 lg:grid lg:grid-cols-[minmax(0,1fr)_24.5rem] lg:gap-4 lg:overflow-hidden lg:p-4"
+          : "group flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_24.5rem] lg:gap-4"}>
+        <div className={`min-w-0 space-y-3 ${big ? "lg:self-center" : ""}`}>{film}{below}</div>
+        <div className={`mt-3 flex min-h-0 flex-col lg:mt-0 ${big ? "lg:max-h-[calc(100dvh-2rem)]" : "lg:max-h-[calc(100dvh-8.25rem)]"}`}>
+          <div className="min-h-0 space-y-3 lg:overflow-y-auto">{children}</div>
+          <div className="sticky bottom-0 z-10 -mx-1 flex items-center gap-2 bg-background px-1 py-2.5 lg:static lg:pb-0">
+            <button type="button" className="btn-ghost" disabled={!onPrev} onClick={onPrev}>‹ Back</button>
+            <button type="button" className="btn-ghost" onClick={big ? close : open}
+              title="Space plays or pauses. Esc closes full screen.">{big ? "Close full screen" : "Full screen"}</button>
+            <button type="button" className="btn ml-auto px-6" disabled={!onNext} onClick={onNext}>Next › <kbd className="hidden font-mono text-[10px] text-black/60 sm:inline">N</kbd></button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div ref={box} data-big={big || undefined}

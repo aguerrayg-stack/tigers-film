@@ -4,12 +4,15 @@ import { useEffect, useState } from "react";
 import { CUSTOM_MAX, labelOn, PLAY_TAGS, TAG_ROWS, tagInfo, tagNamed, type PlayTag, type Tagged } from "@/lib/playTags";
 import type { ClipEvent } from "@/lib/types";
 
+const YOURS_SHOWN = 6;
+
 /** Play-type buttons for the clip that's showing. Each has a keyboard letter so a coach can tag while watching. */
 export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext }: {
   event: ClipEvent; tags: Tagged[]; /** Tags this staff made up. */ custom: PlayTag[]; isCoach: boolean; onToggle: (tag: PlayTag) => void; onNext?: () => void;
 }) {
   const by = new Map(tags.map((t) => [t.tag, t.by]));
   const [name, setName] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
   const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.points || t.points.includes(event.points ?? 0));
 
   useEffect(() => {
@@ -32,19 +35,26 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
     setName(null);
   }
 
+  // A long list of made-up tags folds, but one that is on this basket always shows.
+  const inRow = (row: string) => {
+    const all = offered.filter((t) => t.row === row);
+    if (row !== "Yours" || more || all.length <= YOURS_SHOWN + 1) return { shown: all, hidden: 0 };
+    const shown = all.filter((t, i) => i < YOURS_SHOWN || by.has(t.tag));
+    return { shown, hidden: all.length - shown.length };
+  };
+
   if (!isCoach) return tags.length ? <TagChips tags={tags} /> : null;
   return (
-    <div className="space-y-2">
-      <p className="text-xs text-white/55">Tap every tag that fits. A basket can have several.</p>
+    <div className="space-y-2 group-data-[side]:lg:space-y-1.5">
       {TAG_ROWS.map((row) => (
         <div key={row} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${row} tags`}>
-          <span className="w-full text-xs text-white/50 sm:w-14 group-data-[big]:w-full">{row}</span>
-          {offered.filter((t) => t.row === row).map((t) => {
+          <span className="w-full text-xs text-white/50 sm:w-14 group-data-[big]:w-full group-data-[side]:w-full">{row}</span>
+          {inRow(row).shown.map((t) => {
             const who = by.get(t.tag);
             return (
               <button key={t.tag} type="button" aria-pressed={!!who} onClick={() => onToggle(t.tag)}
                 title={who === "tally" ? "From the Tiger Tally. Tap to take it off." : t.hint}
-                className={`inline-flex min-h-9 items-center gap-1.5 group-data-[big]:lg:min-h-8 group-data-[big]:lg:px-2 rounded-lg border px-2.5 text-sm transition ${
+                className={`inline-flex min-h-9 items-center gap-1.5 group-data-[big]:lg:min-h-8 group-data-[big]:lg:px-2 group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px] rounded-lg border px-2.5 text-sm transition ${
                   who === "coach" ? "border-accent bg-accent font-semibold text-black"
                     : who === "tally" ? "border-accent bg-accent/15 text-accent-2"
                     : "border-line bg-white/[0.02] text-white/75 hover:border-accent/60 hover:text-white"}`}>
@@ -53,8 +63,11 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
               </button>
             );
           })}
+          {inRow(row).hidden > 0 && (
+            <button type="button" className="min-h-9 rounded-lg px-2.5 text-sm text-white/60 hover:bg-white/5 hover:text-white group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px]" onClick={() => setMore(true)}>{inRow(row).hidden} more</button>
+          )}
           {row === "Yours" && (name == null ? (
-            <button type="button" className="min-h-9 rounded-lg border border-dashed border-line px-2.5 text-sm text-white/75 hover:border-accent/60 hover:text-white" onClick={() => setName("")}>+ New tag</button>
+            <button type="button" className="min-h-9 rounded-lg border border-dashed border-line px-2.5 text-sm group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px] text-white/75 hover:border-accent/60 hover:text-white" onClick={() => setName("")}>+ New tag</button>
           ) : (
             <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); addTag(); }}>
               <input className="input min-h-9 w-40 py-1 text-sm" aria-label="New tag name" placeholder="Name your tag" maxLength={CUSTOM_MAX} autoFocus
