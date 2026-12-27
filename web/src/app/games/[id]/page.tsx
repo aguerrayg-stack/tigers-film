@@ -9,6 +9,7 @@ import TallyImport from "@/components/TallyImport";
 import BoxScore, { TeamCompare } from "@/components/BoxScore";
 import ClipBoard from "@/components/ClipBoard";
 import Lineups from "@/components/Lineups";
+import { fmtDate } from "@/lib/season";
 import { fillPeriods } from "@/lib/scorers";
 import MadeBaskets from "@/components/MadeBaskets";
 import GameShotsSection from "@/components/GameShotsSection";
@@ -17,15 +18,15 @@ import PlayTypes from "@/components/PlayTypes";
 import type { TallyReport } from "@/lib/tally";
 import type { TallyEventRow } from "@/lib/tallyMatch";
 
-const TABS = [
-  ["overview", "Overview"], ["plays", "Play types"], ["film", "Film & clips"], ["box", "Box score"], ["shots", "Shot chart"],
-] as const;
+const TABS = [["film", "Film"], ["stats", "Stats"], ["shots", "Shots"], ["setup", "Setup"]] as const;
+/** Links saved before the tabs were regrouped. */
+const OLD_TABS: Record<string, string> = { plays: "stats", box: "stats", overview: "film" };
 type Tab = (typeof TABS)[number][0];
 
 export default async function GamePage({ params, searchParams }: PageProps<"/games/[id]">) {
   const { id } = await params;
   const sp = await searchParams;
-  const tab: Tab = TABS.some(([k]) => k === sp.tab) ? (sp.tab as Tab) : "overview";
+  const asked = typeof sp.tab === "string" ? OLD_TABS[sp.tab] ?? sp.tab : null;
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
 
@@ -52,11 +53,13 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const g = game as Game;
   // Scouting film: "opp" is the team being scouted and "us" is whoever they played.
   const scouting = g.kind === "scouting";
+  // A game with no film or baskets yet opens on Setup, where they get added.
+  const tab: Tab = TABS.find(([k]) => k === asked)?.[0] ?? (events?.length ? "film" : "setup");
   const { data: oppPlayers } = await supabase.from("players").select("id, jersey_number, name")
     .eq("team_id", team.id).eq("season", g.season).eq("is_opponent", true).eq("opponent_name", g.opponent);
   const oppRoster = ((oppPlayers ?? []) as OppPlayer[]).sort((a, b) => Number(a.jersey_number) - Number(b.jersey_number));
   const lastBox = (imports ?? []).find((i) => i.kind === "box_csv");
-  const { data: boxImport } = lastBox && tab === "box"
+  const { data: boxImport } = lastBox && tab === "stats"
     ? await supabase.from("tally_imports").select("raw").eq("id", lastBox.id).single()
     : { data: null };
   const report = (boxImport?.raw && "sections" in boxImport.raw ? boxImport.raw : null) as TallyReport | null;
@@ -68,94 +71,89 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const ourName = scouting ? g.other_team || "Other team" : team.short_name || team.name;
   const hasFilm = !!g.film_source;
   const hasTally = lines.length > 0;
-  const setupDone = hasFilm && (hasTally || scouting);
-  const href = (t: Tab) => (t === "overview" ? `/games/${g.id}` : `/games/${g.id}?tab=${t}`);
-
-  const filmPanel = <FilmPanel game={g} files={(files ?? []) as EngineFile[]} beats={beats ?? []} isCoach={isCoach} />;
-  const rosterPanel = <OpponentRoster game={g} players={oppRoster} isCoach={isCoach} />;
-  const tallyPanel = <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />;
+  const href = (t: Tab) => `/games/${g.id}?tab=${t}`;
+  const basketProps = {
+    game: g, events: auto, stats: lines, ourName, isCoach, plays: (tallyPlays ?? []) as TallyEventRow[], hudl: hudlMakes ?? [],
+    job: (jobs?.find((j) => j.kind === "find_makes") ?? null) as EngineJob | null,
+    readJob: (jobs?.find((j) => j.kind === "read_scorers") ?? null) as EngineJob | null,
+    oppRoster, tagRows: (tagRows ?? []) as TagRow[], teamTags,
+  };
+  const has = g.our_score != null && g.opp_score != null;
+  const won = has && g.our_score! > g.opp_score!, lost = has && g.our_score! < g.opp_score!;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end gap-3">
-        <div>
-          <Link href="/" className="eyebrow hover:underline">← Games</Link>
-          <h1 className="text-3xl font-bold">{scouting ? <>{g.opponent} <span className="font-normal text-white/50">vs {ourName}</span></> : <>{g.location === "away" ? "@ " : "vs "}{g.opponent}</>}</h1>
-          <p className="font-mono text-sm text-white/55">{g.game_date}{g.kind !== "game" ? ` · ${scouting ? "scouting film" : g.kind}` : ""}</p>
-        </div>
-        {scouting && g.our_score != null && g.opp_score != null && (
-          <span className="rounded-lg bg-white/5 px-3 py-1 font-mono text-xl font-bold tabular-nums">{g.opp_score}-{g.our_score}</span>
-        )}
-        {!scouting && g.our_score != null && g.opp_score != null && (
-          <span className={`rounded-lg px-3 py-1 font-mono text-xl font-bold tabular-nums ${
-            g.our_score > g.opp_score ? "bg-win/15 text-win" : g.our_score < g.opp_score ? "bg-loss/15 text-loss" : "bg-white/5"}`}>
-            {g.our_score > g.opp_score ? "W" : g.our_score < g.opp_score ? "L" : "T"} {g.our_score}-{g.opp_score}
-          </span>
-        )}
-        {isCoach && (
-          <form action={deleteGame} className="ml-auto">
-            <input type="hidden" name="id" value={g.id} />
-            <button className="muted hover:text-red-400">Delete game</button>
-          </form>
-        )}
-      </div>
-
-      <nav className="-mx-1 flex gap-1 overflow-x-auto border-b border-line px-1 text-sm" aria-label="Game sections">
-        {TABS.map(([k, label]) => (
-          <Link key={k} href={href(k)} scroll={false} aria-current={tab === k ? "page" : undefined}
-            className={`-mb-px border-b-2 px-3 py-2 whitespace-nowrap transition ${
-              tab === k ? "border-accent font-semibold text-accent" : "border-transparent text-white/60 hover:text-white"}`}>
-            {label}
-          </Link>
-        ))}
-        {tab === "shots" && <Link href="/shots" className="ml-auto self-center px-2 whitespace-nowrap text-white/60 hover:text-white">Season shot charts →</Link>}
-      </nav>
-
-      {tab === "overview" && (
-        <>
-          {setupDone ? (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-panel/60 px-4 py-2.5 text-sm">
-              <span className="chip border-win/30 text-win">Film ✓</span>
-              {hasTally && <span className="chip border-win/30 text-win">Tally ✓</span>}
-              <span className="muted">{coachClips.length} coach clips · {auto.length} made baskets found</span>
-              <Link href={href("film")} className="ml-auto text-accent hover:underline">{scouting ? "Manage film" : "Manage film & Tally"} →</Link>
-            </div>
-          ) : (
-            <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{scouting ? rosterPanel : tallyPanel}</div>
+    <div data-wide className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-4 lg:flex-nowrap">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 pt-3 lg:py-2.5">
+          <h1 className="min-w-0 text-2xl font-bold">
+            <Link href="/" aria-label="Back to games" className="mr-2 text-white/50 hover:text-accent">‹</Link>
+            {scouting ? <>{g.opponent} <span className="font-normal text-white/50">vs {ourName}</span></> : <>{g.location === "away" ? "at " : "vs "}{g.opponent}</>}
+          </h1>
+          {has && (
+            <span className={`text-xl font-bold tabular-nums ${scouting ? "" : won ? "text-win" : lost ? "text-loss" : ""}`}>
+              {scouting ? `${g.opp_score}-${g.our_score}` : `${won ? "W" : lost ? "L" : "T"} ${g.our_score}-${g.opp_score}`}
+            </span>
           )}
-          {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
-          <MadeBaskets game={g} events={auto} stats={lines} job={(jobs?.find((j) => j.kind === "find_makes") ?? null) as EngineJob | null}
-            readJob={(jobs?.find((j) => j.kind === "read_scorers") ?? null) as EngineJob | null}
-            ourName={ourName} isCoach={isCoach} plays={(tallyPlays ?? []) as TallyEventRow[]} hudl={hudlMakes ?? []}
-            oppRoster={oppRoster} tagRows={(tagRows ?? []) as TagRow[]} teamTags={teamTags} />
-          {scouting && setupDone && rosterPanel}
-        </>
-      )}
-
-      {tab === "plays" && (
-        <PlayTypes game={g} events={auto} plays={(tallyPlays ?? []) as TallyEventRow[]} tagRows={(tagRows ?? []) as TagRow[]} teamTags={teamTags}
-          ourName={ourName} isCoach={isCoach} />
-      )}
+          <span className="text-sm text-white/60">{fmtDate(g.game_date)}{g.kind !== "game" ? ` · ${scouting ? "scouting film" : g.kind}` : ""}</span>
+        </div>
+        <nav className="flex w-full gap-1 text-[15px] lg:ml-auto lg:w-auto" aria-label="Game sections">
+          {TABS.map(([k, label]) => (
+            <Link key={k} href={href(k)} scroll={false} aria-current={tab === k ? "page" : undefined}
+              className={`border-b-2 px-3 py-3 whitespace-nowrap transition ${
+                tab === k ? "border-accent font-semibold text-white" : "border-transparent text-white/60 hover:text-white"}`}>
+              {label}
+            </Link>
+          ))}
+        </nav>
+      </div>
 
       {tab === "film" && (
         <>
-          <div className="grid gap-4 lg:grid-cols-2">{filmPanel}{scouting ? rosterPanel : tallyPanel}</div>
-          {scouting ? tallyPanel : rosterPanel}
+          {auto.length > 0 ? <MadeBaskets key="film" {...basketProps} /> : (
+            <section className="card space-y-2">
+              <h2 className="text-lg font-semibold">No baskets yet</h2>
+              <p className="muted">{hasFilm ? "The film is linked. Have your Mac find the made baskets, and they show up here." : "Link the game film first. Your Mac finds the made baskets and they show up here."}</p>
+              <Link href={href("setup")} className="btn">Go to Setup</Link>
+            </section>
+          )}
           <ClipBoard game={g} events={coachClips} playlists={playlists ?? []} isCoach={isCoach} />
         </>
       )}
 
-      {tab === "box" && (
-        <>
+      {tab === "stats" && (
+        <div className="mx-auto max-w-6xl space-y-4">
           {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
-          <BoxScore game={g} stats={lines} />
+          {(hasTally || !scouting) && <BoxScore game={g} stats={lines} />}
+          <PlayTypes game={g} events={auto} plays={basketProps.plays} tagRows={basketProps.tagRows} teamTags={teamTags} ourName={ourName} isCoach={isCoach} />
           <Lineups report={report} />
-        </>
+        </div>
       )}
 
       {tab === "shots" && (
-        <>
+        <div className="mx-auto max-w-6xl space-y-4">
+          <Link href="/shots" className="block text-right text-sm text-white/60 hover:text-white">Season shot charts →</Link>
           <GameShotsSection supabase={supabase} game={g} stats={lines} ourName={ourName} isCoach={isCoach} />
+        </div>
+      )}
+
+      {tab === "setup" && (
+        <>
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <div className="space-y-4">
+              <FilmPanel game={g} files={(files ?? []) as EngineFile[]} beats={beats ?? []} isCoach={isCoach} />
+              <MadeBaskets key="setup" view="setup" {...basketProps} />
+            </div>
+            <div className="space-y-4">
+              <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />
+              <OpponentRoster game={g} players={oppRoster} isCoach={isCoach} />
+            </div>
+          </div>
+          {isCoach && (
+            <form action={deleteGame} className="text-right">
+              <input type="hidden" name="id" value={g.id} />
+              <button className="muted hover:text-red-400">Delete game</button>
+            </form>
+          )}
         </>
       )}
     </div>

@@ -67,9 +67,16 @@ export function tagNamed(name: string, custom: PlayTag[]): PlayTag | null {
 const isThree = (e: ClipEvent) => e.points === 3 && e.extra?.play !== "and_one"; // that's a two plus a free throw
 export const labelOn = (e: ClipEvent, t: TagInfo) => (t.tag === "transition" && isThree(e) ? "Transition 3" : t.label);
 
-/** The coach's own tags among some saved ones, by name. */
-export function customTags(tags: string[]): PlayTag[] {
-  return [...new Set(tags.filter(isCustom))].sort((a, b) => a.localeCompare(b));
+/** How often each of the coach's own tags has been used. */
+export function tagRank(tags: string[]) {
+  const n = new Map<string, number>();
+  for (const t of tags) if (isCustom(t)) n.set(t, (n.get(t) ?? 0) + 1);
+  return n;
+}
+
+/** The coach's own tags among some saved ones, most used first, then by name. */
+export function customTags(tags: string[], rank?: Map<string, number>): PlayTag[] {
+  return [...new Set(tags.filter(isCustom))].sort((a, b) => (rank?.get(b) ?? 0) - (rank?.get(a) ?? 0) || a.localeCompare(b));
 }
 
 /** Tags that can't both be true of one basket: turning one on turns the other off. */

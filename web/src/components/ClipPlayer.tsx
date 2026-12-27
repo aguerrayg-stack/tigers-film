@@ -12,8 +12,9 @@ function youtubeId(url: string | null) {
 }
 
 /** Plays one clip. Uses the cut clip when it exists, otherwise the YouTube film between the clip's times. */
-export default function ClipPlayer({ event, film, onEnded, autoPlay }: {
+export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false }: {
   event: ClipEvent | null; film: FilmInfo | null; onEnded?: () => void; autoPlay?: boolean;
+  /** Film only: the page shows who scored and when somewhere else. */ bare?: boolean;
 }) {
   const [url, setUrl] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -40,7 +41,7 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay }: {
   if (event.clip_status === "ready" && url) {
     body = (
       <video ref={video} key={url} src={url} controls playsInline autoPlay={autoPlay} onEnded={onEnded}
-        className="aspect-video w-full rounded-lg bg-black group-data-[big]:max-h-[calc(100dvh-9rem)]" />
+        className={`aspect-video w-full rounded-lg bg-black ${bare ? "lg:max-h-[calc(100dvh-13.75rem)] group-data-[big]:lg:max-h-[calc(100dvh-8rem)]" : "group-data-[big]:max-h-[calc(100dvh-9rem)]"}`} />
     );
   } else if (yt) {
     body = (
@@ -54,6 +55,20 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay }: {
       no_film: "Link the game film to cut this clip.", error: "The Mac couldn't cut this clip.",
     };
     body = <div className="flex aspect-video items-center justify-center rounded-lg bg-black/50 p-6 text-center muted">{err ?? why[event.clip_status] ?? "Loading…"}</div>;
+  }
+
+  if (bare) {
+    return (
+      <div className="relative">
+        {body}
+        {url && (
+          <button type="button" aria-pressed={slow} onClick={() => setSlow(!slow)}
+            className={`absolute top-2 right-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${slow ? "bg-accent text-black" : "bg-black/60 text-white hover:bg-black/80"}`}>
+            Slow
+          </button>
+        )}
+      </div>
+    );
   }
 
   return (
