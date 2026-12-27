@@ -174,10 +174,10 @@ class Engine:
             self.set_progress(job, x * 0.5)
 
         log.info("Reading the scoreboard in %s", src.name)
-        name = None if game.get("scoreboard") else graphic.find_graphic(src, f.get("duration_s"))
+        streamed = None if game.get("scoreboard") else graphic.find_graphic(src, f.get("duration_s"))
         layouts = {"custom": Layout.from_json(game["scoreboard"])} if game.get("scoreboard") else LAYOUTS
         size = (f.get("width") or 1920, f.get("height") or 1080, f.get("duration_s"), progress)
-        board, tl = (name, graphic.read_film(src, name, *size)) if name else read_film(src, layouts, *size)
+        board, tl = (streamed.samples, graphic.read_film(src, streamed, *size)) if streamed else read_film(src, layouts, *size)
         log.info("Scoreboard layout %s, readable %.0f%%", board, tl.readable * 100)
         if tl.readable < 0.1 or not tl.changes:
             msg = "Couldn't read a scoreboard in this film, so no made baskets were found."

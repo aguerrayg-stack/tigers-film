@@ -143,11 +143,16 @@ def frames(src: Path, layout: Layout, width: int, height: int, flicker: bool = T
     scale = ""
     if (width, height) != (1920, 1080):
         scale = "scale=1920:1080,"
+    fit = ""
+    if place := getattr(layout, "place", None):  # a graphic that was moved and stretched: bring it back to size
+        fit = f",scale={w}:{h}"
+        x, y, w, h = place
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
     if platform.system() == "Darwin":
         cmd += ["-hwaccel", "videotoolbox"]
-    cmd += ["-i", str(src), "-an", "-vf", f"{scale}crop={w}:{h}:{x}:{y},{'lagfun=decay=0.85,' if flicker else ''}fps={layout.fps}",
+    cmd += ["-i", str(src), "-an", "-vf", f"{scale}crop={w}:{h}:{x}:{y}{fit},{'lagfun=decay=0.85,' if flicker else ''}fps={layout.fps}",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:"]
+    w, h = layout.crop[2:]
     size = w * h * 3
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     assert proc.stdout
