@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { io } from "next/cache";
 import { getSession } from "@/lib/supabase/server";
 import { loadBaskets, playersOf, rosterNames } from "@/lib/baskets";
+import { loadClipTags } from "@/lib/clipTags";
 import { currentSeason } from "@/lib/games";
 import PlayerHead from "@/components/PlayerHead";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
@@ -22,10 +23,11 @@ export default async function PlayerPlaylist({ params }: PageProps<"/playlists/p
   ]);
   const p = playersOf(baskets.filter((e) => e.games.season === season), roster)[0];
   if (!p) notFound();
+  const tags = await loadClipTags(supabase, p.baskets.map((e) => e.game_id));
   return (
     <div data-wide className="space-y-3 pt-4">
       <PlayerHead jersey={p.jersey} name={p.name} season={season} on="film" chart={!!count} />
-      <PlaylistPlayer filters items={p.baskets.map((e) => ({ id: e.id, note: null, events: e }))} isCoach={false} />
+      <PlaylistPlayer filters tags={tags} items={p.baskets.map((e) => ({ id: e.id, note: null, events: e }))} isCoach={false} />
     </div>
   );
 }
