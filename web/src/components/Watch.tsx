@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { ClipEvent } from "@/lib/types";
+import Draw, { type Mark } from "./Draw";
 
 /** One clip to watch: who scored, the situation, and its tags, ready to read off the screen. */
 export type WatchClip = { event: ClipEvent; who: string; detail: string; tags: string[] };
@@ -34,6 +35,9 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   const [speed, setSpeed] = useState(1);
   const [paused, setPaused] = useState(true);
   const [time, setTime] = useState({ at: 0, of: 0 });
+  /** Film size while drawing on a paused frame, else null. Marks go when the film moves on. */
+  const [frame, setFrame] = useState<{ w: number; h: number } | null>(null);
+  const [marks, setMarks] = useState<Mark[]>([]);
   const [awake, setAwake] = useState(true);
   const sleep = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -97,19 +101,28 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   const go = (n: number) => { const c = list[n]; if (c) setId(c.event.id); };
   const toggle = () => { const v = video(); if (v?.paused) void v.play().catch(() => {}); else v?.pause(); };
   const again = () => { const v = video(); if (v) { v.currentTime = 0; void v.play().catch(() => {}); } };
+  const stopDrawing = () => { setFrame(null); setMarks([]); };
+  const draw = () => {
+    const v = video();
+    if (frame) return stopDrawing();
+    if (!v?.videoWidth) return;
+    v.pause(); setPanel(false);
+    setFrame({ w: v.videoWidth, h: v.videoHeight });
+  };
   const slower = () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
   const pickTag = (t: string) => { setTag(t); setId(null); };
   const pickWho = (w: string) => { setWho(w); setId(null); };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const undo = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z";
+      if ((e.metaKey || e.ctrlKey || e.altKey) && !undo) return;
       if ((e.target as HTMLElement | null)?.closest?.("input, select")) return;
       const k = e.key.toLowerCase();
       // A slide clicker sends Page Down and Page Up.
       const act: Record<string, () => void> = {
         " ": toggle, arrowright: () => go(at + 1), pagedown: () => go(at + 1), n: () => go(at + 1), arrowleft: () => go(at - 1), pageup: () => go(at - 1),
-        r: again, s: slower, t: () => setInfo((x) => !x), c: () => setPanel((x) => !x), escape: () => onClose(curId),
+        r: again, s: slower, t: () => setInfo((x) => !x), c: () => { if (!frame) setPanel((x) => !x); }, d: draw, z: () => setMarks((m) => m.slice(0, -1)), escape: () => (frame ? stopDrawing() : onClose(curId)),
       };
       if (!act[k] || (e.repeat && k !== "arrowright" && k !== "arrowleft")) return;
       e.preventDefault();
@@ -147,7 +160,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
           return (
             <video key={key} src={url} preload="auto" playsInline loop={repeat && live} aria-hidden={!live}
               ref={(el) => { if (el) videos.current.set(key, el); else videos.current.delete(key); }}
-              onPlay={() => live && setPaused(false)} onPause={() => live && setPaused(true)}
+              onPlay={() => { if (live) { setPaused(false); stopDrawing(); } }} onPause={() => live && setPaused(true)}
               onTimeUpdate={(e) => live && setTime({ at: e.currentTarget.currentTime, of: e.currentTarget.duration || 0 })}
               onEnded={() => { if (live && next) setId(next.event.id); }}
               className={`absolute inset-0 h-full w-full object-contain ${live ? "" : "invisible"}`} />
@@ -167,12 +180,14 @@ export default function Watch({ clips, start, onClose, onEdit }: {
           </div>
         )}
 
-        <div data-controls className={`absolute top-3 right-3 flex gap-1 rounded-xl bg-black/65 transition-opacity sm:top-5 sm:right-5 ${show ? "" : "pointer-events-none opacity-0"}`}>
+        <div data-controls className={`absolute top-3 right-3 z-10 flex gap-1 rounded-xl bg-black/65 transition-opacity sm:top-5 sm:right-5 ${show ? "" : "pointer-events-none opacity-0"}`}>
           {onEdit && cur && <button type="button" className={btn} onClick={() => onEdit(cur.event.id)}>Edit tags</button>}
           <button type="button" className={btn} onClick={() => onClose(curId)}>Close</button>
         </div>
 
-        <div data-controls className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pt-12 pb-3 transition-opacity sm:px-5 ${show ? "" : "pointer-events-none opacity-0"}`}>
+        {frame && <Draw size={frame} marks={marks} onChange={setMarks} onDone={stopDrawing} onPlay={toggle} />}
+
+        <div data-controls hidden={!!frame} className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pt-12 pb-3 transition-opacity sm:px-5 ${show ? "" : "pointer-events-none opacity-0"}`}>
           <input type="range" aria-label="Place in the clip" min={0} max={time.of || 1} step={0.05} value={Math.min(time.at, time.of || 1)}
             onChange={(e) => { const v = video(); if (v) { v.currentTime = Number(e.target.value); setTime((t) => ({ ...t, at: v.currentTime })); } wake(); }}
             className="block h-5 w-full cursor-pointer accent-accent" />
@@ -182,6 +197,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
             <button type="button" className={btn} disabled={!next} onClick={() => go(at + 1)} title="Right arrow">Next</button>
             <span className="px-2 text-sm text-white/75 tabular-nums">{cur ? at + 1 : 0} of {list.length}</span>
             <span className="ml-auto" />
+            <button type="button" className={btn} disabled={!cur} onClick={draw} title="D">Draw</button>
             <button type="button" className={btn} onClick={again} title="R">Replay</button>
             <button type="button" className={`${btn} ${repeat ? on : ""}`} aria-pressed={repeat} onClick={() => setRepeat(!repeat)}>Loop</button>
             <button type="button" className={`${btn} ${speed < 1 ? on : ""}`} aria-label={`Speed ${speed}`} onClick={slower} title="S">{speed === 1 ? "Slow" : speed === 0.5 ? "1/2 speed" : "1/4 speed"}</button>
