@@ -54,7 +54,7 @@ export default async function Playlists({ searchParams }: PageProps<"/playlists"
         </ul>
       ) : <p className="rounded-2xl bg-panel p-4 muted">No confirmed baskets yet. Confirm who scored on a game&apos;s Film tab and that player shows up here.</p>)}
 
-      {show === "scout" && !scouted.length && <p className="rounded-2xl bg-panel p-4 muted">No scouting film yet. Add a game, pick Scouting film as its type, and their players show up here.</p>}
+      {show === "scout" && !scouted.length && <p className="rounded-2xl bg-panel p-4 muted">No scouting film yet. Add a game and pick Scouting film as its type, or name the scorers for a team you played, and their players show up here.</p>}
       {show === "scout" && scouted.map((t) => {
         const href = scoutHref(t.name);
         return (
