@@ -5,9 +5,10 @@ import { seasonFor, today } from "./season";
 
 export type ListedGame = GameRowData & { season: string; clips: number };
 
-/** All of a team's games, newest first, with how many clips each has. */
+/** All of a team's games, newest first, with how many clips each has (missed shots aside, so the count stays the baskets). */
 export async function loadGames(supabase: SupabaseClient, teamId: string): Promise<ListedGame[]> {
-  const { data, error } = await supabase.from("games").select("*, events(count)").eq("team_id", teamId).order("game_date", { ascending: false });
+  const { data, error } = await supabase.from("games").select("*, events(count)").eq("team_id", teamId)
+    .not("events.type", "in", "(missed_fg,ft_missed)").order("game_date", { ascending: false });
   if (error) throw new Error(error.message);
   return (data ?? []).map(({ events, ...g }) => ({ ...(g as GameRowData & { season: string }), clips: (events as { count: number }[])[0]?.count ?? 0 }));
 }

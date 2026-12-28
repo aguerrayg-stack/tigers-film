@@ -50,6 +50,8 @@ class Layout:
     period: tuple[int, int, int, int] = (152, 170, 83, 109)
     # Boards with a PLYR / FOUL / PTS panel: player tens, player ones, points tens, points ones, fouls
     player: tuple[tuple[int, int, int, int], ...] = ()
+    # Game clock digits: ten minutes, minutes, ten seconds, seconds. Under a minute the board shows 26.8 in the first three
+    clock: tuple[tuple[int, int, int, int], ...] = ()
     # Which brightness to read: "green" suits white/yellow digits, "max" also sees pure red LEDs
     channel: str = "green"
     # The guest score is outside the picture, so only the home team's baskets can be found
@@ -75,17 +77,21 @@ class Layout:
 LAYOUTS: dict[str, Layout] = {
     # McAllen High: red/white digits, HOME left, AWAY right.
     "mcallen": Layout(player=((101, 118, 143, 171), (121, 138, 143, 171), (185, 202, 143, 171),
-                              (206, 223, 143, 171), (153, 170, 143, 171))),
+                              (206, 223, 143, 171), (153, 170, 143, 171)),
+                      clock=((110, 128, 6, 45), (134, 156, 6, 45), (171, 193, 6, 45), (196, 220, 6, 45))),
     # Mercedes (home gym): yellow digits, TIGERS left, VISITOR right; a score of 0 is dark.
     "mercedes": Layout(home_tens=(30, 52, 53, 91), home_ones=(57, 80, 53, 91),
-                       away_tens=(259, 281, 53, 91), away_ones=(285, 308, 53, 91), period=(156, 172, 60, 85)),
+                       away_tens=(259, 281, 53, 91), away_ones=(285, 308, 53, 91), period=(156, 172, 60, 85),
+                       clock=((108, 130, 7, 44), (134, 157, 7, 44), (172, 195, 7, 44), (199, 221, 7, 44))),
     # Weslaco East: red digits, WILDCATS left, GUEST right.
     "weslaco_east": Layout(home_tens=(33, 51, 85, 119), home_ones=(56, 75, 85, 119),
                            away_tens=(222, 240, 85, 119), away_ones=(245, 264, 85, 119), period=(136, 150, 89, 115),
-                           channel="max"),
+                           channel="max",
+                           clock=((94, 112, 20, 54), (117, 136, 20, 54), (150, 169, 20, 54), (174, 193, 20, 54))),
     # Weslaco High: PANTHERS left; the picture cuts off the GUEST score after its first digit.
     "weslaco_high": Layout(home_tens=(88, 111, 78, 115), home_ones=(116, 140, 78, 115), away_tens=(301, 325, 78, 115),
-                           away_ones=(301, 325, 78, 115), period=(204, 225, 81, 113), home_only=True, hooked_seven=True),
+                           away_ones=(301, 325, 78, 115), period=(204, 225, 81, 113), home_only=True, hooked_seven=True,
+                           clock=((160, 182, 3, 44), (184, 208, 3, 44), (221, 245, 3, 44), (247, 271, 3, 44))),
 }
 
 

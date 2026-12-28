@@ -13,7 +13,7 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
   const by = new Map(tags.map((t) => [t.tag, t.by]));
   const [name, setName] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.points || t.points.includes(event.points ?? 0));
+  const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.points || event.points == null || t.points.includes(event.points));
 
   useEffect(() => {
     if (!isCoach) return;

@@ -43,10 +43,11 @@ const NO_NAMES: string[] = [];
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES, view = "film" }: {
+export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES, view = "film", switcher }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; readJob?: EngineJob | null; ourName: string; isCoach: boolean;
   plays?: TallyEventRow[]; hudl?: HudlMake[]; oppRoster?: OppPlayer[]; tagRows?: TagRow[]; teamTags?: string[];
   /** The clips to watch and tag, or the buttons that find and fill in baskets. */ view?: "film" | "setup";
+  /** Buttons that change between made baskets and missed shots. */ switcher?: React.ReactNode;
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>(() => allEvents.some((e) => !e.confirmed_at && !e.extra?.rejected) ? "todo" : game.kind === "scouting" ? "opp" : "us");
@@ -426,6 +427,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
             {message}
           </div>
         </>}>
+        {switcher}
         <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which baskets">
           {filters.map(([f, label]) => (
             <button key={f} type="button" aria-pressed={filter === f} onClick={() => show(f)}

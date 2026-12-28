@@ -19,12 +19,17 @@ from supabase import Client, create_client
 
 from . import __version__, graphic
 from .config import Config
+from .misses import FINDER, Make, clock_text, find_shots, read_pieces, sort_shots
 from .picks import READER, pick_number, white_side
 from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
 from .video import VIDEO_EXT, cut_clip, probe, thumbnail
 
 log = logging.getLogger("tigers_engine")
 TODO_CLIP = ("pending", "no_film", "error", "cutting")
+SLOW = ("read_scorers", "find_misses")  # jobs that run for an hour or more; everything else goes ahead of them
+MADE = ("made_fg", "ft_made")
+MISSED = ("missed_fg", "ft_missed")
+PIECE_S = 60  # film watched at a time when looking for missed shots
 
 
 def now() -> str:
@@ -98,12 +103,12 @@ class Engine:
     # ---------- jobs ----------
 
     def next_job(self, quick_only: bool = False) -> dict | None:
-        """The oldest queued job. Reading scorers takes hours, so everything else goes ahead of it."""
+        """The oldest queued job. Slow jobs take hours, so everything else goes ahead of them."""
         queued = (
             self.db.table("engine_jobs").select("*").eq("team_id", self.cfg.team_id).eq("status", "queued")
             .order("created_at").execute().data
         )
-        rows = [r for r in queued if r["kind"] != "read_scorers"] or ([] if quick_only else queued)
+        rows = [r for r in queued if r["kind"] not in SLOW] or ([] if quick_only else queued)
         if not rows:
             return None
         job = rows[0]
@@ -133,6 +138,8 @@ class Engine:
                 msg = self.find_makes(job)
             elif job["kind"] == "read_scorers":
                 msg = self.read_scorers(job)
+            elif job["kind"] == "find_misses":
+                msg = self.find_misses(job)
             else:
                 msg = f"Job kind {job['kind']} is not built yet."
             self.db.table("engine_jobs").update(
@@ -141,7 +148,7 @@ class Engine:
             log.exception("Job %s failed", job["id"])
             self.db.table("engine_jobs").update(
                 {"status": "error", "message": str(e)[:500], "finished_at": now()}).eq("id", job["id"]).execute()
-            if job.get("game_id") and job["kind"] != "read_scorers":  # its clips are fine
+            if job.get("game_id") and job["kind"] not in SLOW:  # its clips are fine
                 self.db.table("games").update({"film_status": "error", "film_message": str(e)[:300]}).eq("id", job["game_id"]).execute()
         finally:
             if awake:
@@ -189,17 +196,10 @@ class Engine:
 
         # Start over on anything found automatically that the coach hasn't confirmed yet.
         old = (self.db.table("events").select("id, clip_path").eq("game_id", game["id"]).eq("source", "auto")
-               .is_("confirmed_at", "null").execute().data)
-        if old:
-            paths = [r["clip_path"] for r in old if r.get("clip_path")]
-            if paths:
-                try:
-                    self.db.storage.from_("clips").remove(paths)
-                except Exception as e:  # noqa: BLE001
-                    log.warning("Couldn't remove old clips: %s", e)
-            self.db.table("events").delete().in_("id", [r["id"] for r in old]).execute()
+               .in_("type", MADE).is_("confirmed_at", "null").execute().data)
+        self._remove_events(old)
         kept = (self.db.table("events").select("t_event_s, side").eq("game_id", game["id"]).eq("source", "auto")
-                .execute().data)
+                .in_("type", MADE).execute().data)
         kept_keys = {(r["side"], round(float(r["t_event_s"] or 0))) for r in kept}
 
         score = {"home": 0, "away": 0}
@@ -249,6 +249,17 @@ class Engine:
         self.cut_clips(job, film=film, progress_from=0.5)
         self.db.table("games").update({"film_message": msg}).eq("id", game["id"]).execute()
         return msg
+
+    def _remove_events(self, old: list[dict]) -> None:
+        paths = [r["clip_path"] for r in old if r.get("clip_path")]
+        if paths:
+            try:
+                self.db.storage.from_("clips").remove(paths)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Couldn't remove old clips: %s", e)
+        ids = [r["id"] for r in old]
+        for i in range(0, len(ids), 100):
+            self.db.table("events").delete().in_("id", ids[i:i + 100]).execute()
 
     def cut_clips(self, job: dict, film: tuple[dict, dict, Path] | None = None, progress_from: float = 0.0) -> str:
         film = film or self._film(job)
@@ -307,7 +318,7 @@ class Engine:
             return "Game has no Mac film linked."
         game, f, src = film
         found = (self.db.table("events").select("id, side, points, t_event_s, confirmed_at, extra")
-                 .eq("game_id", game["id"]).eq("source", "auto").order("t_event_s").execute().data)
+                 .eq("game_id", game["id"]).eq("source", "auto").in_("type", MADE).order("t_event_s").execute().data)
         todo = [e for e in found if wants_reading(e)]
         if not todo:
             return "Nothing new to read: every basket from the field has a scorer or was read already."
@@ -320,11 +331,11 @@ class Engine:
             {"t": float(e["t_event_s"]), "between": (e["extra"] or {}).get("make_between"), "out": str(outs[e["id"]])}
             for e in todo]}
         coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
-        ok = self._run_reader({**task, "coreml": coreml}, work, job, list(outs.values()))
+        ok = self._run_slow("scorers", {**task, "coreml": coreml}, work, job, list(outs.values()))
         if not ok and coreml:
             log.warning("The reader stopped on the graphics chip; carrying on with the processor")
             self._coreml_file().write_text(json.dumps({"coreml": False, "version": __version__}))
-            ok = self._run_reader({**task, "coreml": False}, work, job, list(outs.values()))
+            ok = self._run_slow("scorers", {**task, "coreml": False}, work, job, list(outs.values()))
         reads = {i: json.loads(p.read_text()) for i, p in outs.items() if p.exists()}
         if not ok and len(reads) < len(todo):
             raise RuntimeError(f"The scorer reader stopped after {len(reads)} of {len(todo)} baskets. "
@@ -352,6 +363,73 @@ class Engine:
             self.db.table("events").update({"extra": extra}).eq("id", e["id"]).is_("confirmed_at", "null").execute()
         shutil.rmtree(work, ignore_errors=True)
         msg = f"Read the film for {len(todo)} baskets: sure of {sure}, best guess on {named - sure}, no number on {len(todo) - named}."
+        log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
+        return msg
+
+    def find_misses(self, job: dict) -> str:
+        """Watch the film for shots, take out the ones that went in, and cut a clip of each miss."""
+        film = self._film(job)
+        if not film:
+            return "Game has no Mac film linked."
+        game, f, src = film
+        found = (self.db.table("events").select("side, points, t_event_s, period, extra")
+                 .eq("game_id", game["id"]).eq("source", "auto").in_("type", MADE).order("t_event_s").execute().data)
+        makes = [score_change(e) for e in found if counts_as_make(e)]
+        if len(makes) < 4:
+            return "Find the made baskets first: missed shots are the shots the scoreboard didn't count."
+        length = f.get("duration_s") or makes[-1].t + 60
+        start, end = max(0.0, makes[0].t - 5 * 60), min(float(length), makes[-1].t + 4 * 60)
+
+        work = self.cfg.work / "misses" / game["id"]
+        work.mkdir(parents=True, exist_ok=True)
+        # Named by film and minute, so pieces already watched are used again when the job is cut off
+        key = f"{game['film_file_id'][:8]}-{f.get('size_bytes') or 0}-f{FINDER}"
+        minutes = range(int(start // PIECE_S), int(-(-end // PIECE_S)))
+        pieces = [{"start": m * PIECE_S, "dur": PIECE_S, "out": str(work / f"{key}-{m}.json")} for m in minutes]
+        log.info("Watching %d minutes of %s for missed shots", len(pieces), src.name)
+        looks = [m.t for m in makes[:: max(1, len(makes) // 12)]][:12]
+        task = {"film": str(src), "duration": f.get("duration_s"), "scoreboard": game.get("scoreboard"), "looks": looks, "pieces": pieces}
+        outs = [Path(p["out"]) for p in pieces]
+        if not self._run_slow("shots", task, work, job, outs, share=0.9):
+            done = sum(p.exists() for p in outs)
+            raise RuntimeError(f"Watching the film stopped after {done} of {len(outs)} minutes. "
+                               f"Press Find missed shots again to carry on; see the engine log on {self.cfg.host}.")
+
+        seen = read_pieces([json.loads(p.read_text()) for p in outs])
+        shots, sided = sort_shots(find_shots(seen), seen.clock, makes)
+        misses = [s for s in shots if s.kind in ("fg", "ft") and not s.made]
+        sides = {m.side for m in makes}
+        one_team = next(iter(sides)) if len(sides) == 1 else None
+        if one_team and sided:
+            # The other team's score isn't in the picture, so there is no telling their makes from their misses
+            misses = [s for s in misses if s.side == one_team]
+
+        old = (self.db.table("events").select("id, clip_path, t_event_s, confirmed_at, extra").eq("game_id", game["id"])
+               .eq("source", "auto").in_("type", MISSED).execute().data)
+        touched = [e for e in old if e["confirmed_at"] or (e["extra"] or {}).get("rejected")]
+        tagged = {r["event_id"] for r in self.db.table("event_tags").select("event_id, events!inner(game_id)")
+                  .eq("events.game_id", game["id"]).execute().data}
+        touched += [e for e in old if e["id"] in tagged and e not in touched]
+        self._remove_events([e for e in old if e not in touched])
+        rows = [miss_event(game["id"], s) for s in misses if not any(abs(float(e["t_event_s"]) - s.t) < 1.5 for e in touched)]
+        for i in range(0, len(rows), 100):
+            self.db.table("events").insert(rows[i:i + 100]).execute()
+        self.cut_clips(job, film=film, progress_from=0.9)
+        if game.get("film_message"):  # what the made baskets job said; cutting clears it
+            self.db.table("games").update({"film_message": game["film_message"]}).eq("id", game["id"]).execute()
+        shutil.rmtree(work, ignore_errors=True)
+
+        fg = sum(s.kind == "fg" for s in misses)
+        ft = len(misses) - fg
+        msg = f"Found {fg} missed shot{'s' * (fg != 1)} and {ft} missed free throw{'s' * (ft != 1)}."
+        fouled = sum(s.fouled for s in misses)
+        if fouled:
+            msg += f" A foul was probably called on {fouled} of the shots."
+        if one_team and sided:
+            who = game["opponent"] if one_team == "opp" else "your team" if game.get("kind") != "scouting" else game.get("other_team") or "the other team"
+            msg += f" These are only {who}'s: the other team's score is cut off in this film."
+        elif not sided:
+            msg += " The film didn't show which team shot at which hoop, so pick the team on each one."
         log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
         return msg
 
@@ -393,25 +471,26 @@ class Engine:
         saved.write_text(json.dumps({"coreml": use, "version": __version__}))
         return use
 
-    def _run_reader(self, task: dict, work: Path, job: dict, outs: list[Path]) -> bool:
+    def _run_slow(self, module: str, task: dict, work: Path, job: dict, outs: list[Path], share: float = 1.0) -> bool:
+        """Run a slow reader in its own process, and keep doing the quick jobs meanwhile."""
         spec = work / "read.task"
         spec.write_text(json.dumps(task))
-        proc = subprocess.Popen([sys.executable, "-m", "tigers_engine.scorers", str(spec)])
+        proc = subprocess.Popen([sys.executable, "-m", f"tigers_engine.{module}", str(spec)])
         shown = -1
         try:
             while proc.poll() is None:
                 time.sleep(self.cfg.poll_seconds)
                 done = sum(p.exists() for p in outs)
                 if done != shown:
-                    self.set_progress(job, done / len(outs))
+                    self.set_progress(job, share * done / len(outs))
                     shown = done
                 try:
                     self.heartbeat()
                     self.scan_inbox()
                     while quick := self.next_job(quick_only=True):
                         self.run_job(quick)
-                except Exception as e:  # noqa: BLE001 - a Wi-Fi blip must not stop the reading
-                    log.warning("Couldn't check for other jobs (%s); still reading scorers", e)
+                except Exception as e:  # noqa: BLE001 - a Wi-Fi blip must not stop the slow job
+                    log.warning("Couldn't check for other jobs (%s); still reading the film", e)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -457,6 +536,33 @@ def wants_reading(e: dict) -> bool:
     return (not e["confirmed_at"] and e.get("side") in ("us", "opp") and e.get("points") in (2, 3)
             and e.get("t_event_s") is not None and not x.get("rejected")
             and float(x.get("board_hidden_s") or 0) <= 4 and x.get("film_reader") != READER)
+
+
+def counts_as_make(e: dict) -> bool:
+    return (e.get("side") in ("us", "opp") and (e.get("points") or 0) > 0 and e.get("t_event_s") is not None
+            and not (e.get("extra") or {}).get("rejected"))
+
+
+def score_change(e: dict) -> Make:
+    """When the ball can have gone in for a made basket: just before a gym's scoreboard changed, or in
+    the stretch a late score graphic leaves open."""
+    x, t = e.get("extra") or {}, float(e["t_event_s"])
+    between = x.get("make_between")
+    if between:
+        # t is already moved back by the usual delay
+        return Make(t, float(between[0]), float(between[1]), e["side"], e["points"], e.get("period"), usual=0.0)
+    hidden = float(x.get("board_hidden_s") or 0)
+    return Make(t, t - 5.5 - (hidden if hidden > 4 else 0), t - 0.4, e["side"], e["points"], e.get("period"))
+
+
+def miss_event(game_id: str, s) -> dict:
+    ft = s.kind == "ft"
+    return {
+        "game_id": game_id, "type": "ft_missed" if ft else "missed_fg", "title": None,
+        "t_start_s": round(max(0.0, s.t - (5 if ft else 8)), 2), "t_event_s": round(s.t, 2), "t_end_s": round(s.t + 4, 2),
+        "period": s.period, "game_clock": clock_text(s.clock), "side": s.side, "points": None, "source": "auto",
+        "clip_status": "pending", "extra": {"finder": FINDER, **({"fouled": True} if s.fouled else {})},
+    }
 
 
 def our_side(game: dict, home_final: int, away_final: int | None) -> str:

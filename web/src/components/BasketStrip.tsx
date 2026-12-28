@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { fmtTime } from "@/lib/season";
 import type { ClipEvent } from "@/lib/types";
 
-/** Every basket in the list in game order, by quarter. Tap one to jump to its clip. */
+/** Every basket (or missed shot) in the list in game order, by quarter. Tap one to jump to its clip. */
 export default function BasketStrip({ baskets, current, tagged, onPick }: {
   baskets: ClipEvent[]; current: string | null; /** Baskets that have a play type. */ tagged: Set<string>; onPick: (id: string) => void;
 }) {
@@ -31,13 +31,16 @@ export default function BasketStrip({ baskets, current, tagged, onPick }: {
           <div className="flex gap-1">
             {q.list.map((e) => {
               const on = e.id === current;
+              const miss = e.type === "missed_fg" || e.type === "ft_missed";
+              const what = miss ? (e.type === "ft_missed" ? "FT" : "Miss") : `+${e.points}`;
+              const nobody = miss ? "shooter not picked" : "scorer not picked";
               const who = e.confirmed_at ? e.extra?.scorer_label ?? "" : "";
               return (
                 <button key={e.id} type="button" onClick={() => onPick(e.id)} aria-current={on || undefined}
-                  aria-label={`+${e.points}, ${who || "scorer not picked"}, ${fmtTime(e.t_event_s ?? e.t_start_s)}${tagged.has(e.id) ? ", tagged" : ""}`}
-                  title={`${who || "Scorer not picked"} · film ${fmtTime(e.t_event_s ?? e.t_start_s)}`}
+                  aria-label={`${what === "FT" ? "Missed free throw" : what}, ${who || nobody}, ${fmtTime(e.t_event_s ?? e.t_start_s)}${tagged.has(e.id) ? ", tagged" : ""}`}
+                  title={`${who || nobody} · film ${fmtTime(e.t_event_s ?? e.t_start_s)}`}
                   className={`max-w-16 min-w-9 flex-1 rounded-md px-1 pt-1 pb-1.5 text-center leading-tight transition ${on ? "bg-accent text-black" : "bg-panel-2 hover:bg-white/10"}`}>
-                  <span className="block text-sm font-bold">+{e.points}</span>
+                  <span className={`block font-bold ${miss ? "text-xs leading-5" : "text-sm"}`}>{what}</span>
                   <span className={`block text-xs ${on ? "text-black/75" : who ? "text-white/60" : "text-amber-300"}`}>{who && e.jersey_read ? `#${e.jersey_read}` : who ? "✓" : "?"}</span>
                   <span className={`mx-auto mt-0.5 block h-0.5 w-4 rounded-full ${tagged.has(e.id) ? (on ? "bg-black/60" : "bg-accent") : "bg-transparent"}`} />
                 </button>
