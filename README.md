@@ -50,7 +50,7 @@ Opponent field goals named correctly: Weslaco High 24 of 30 (a game it had never
 - **Team**: by the hoop, which each made basket gives away. The teams switch once, at halftime.
 - **Free throws**: the game clock is stopped while they are shot. When the clock can't be read, the ball's path from the line decides.
 - **Fouls**: a miss followed by a stopped clock and free throws at that hoop gets a note, because a fouled miss isn't a missed shot in the box score.
-- If one team's score is cut off in the film, only the other team's misses are listed.
+- If one team's score is cut off in the film, only the misses of the team whose score shows are listed.
 - The shooter isn't read. The coach can pick one, change the team, or press **Not a missed shot**. Those stay as they are when the job runs again; so do tagged ones.
 - It watches a minute of film at a time and picks up where it left off after a restart.
 
