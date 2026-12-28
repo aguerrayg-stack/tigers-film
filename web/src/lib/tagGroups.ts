@@ -13,12 +13,14 @@ const YOURS = "Your tags";
 const GROUPS: { name: string; tags: string[]; /** The coach's own tags that belong here, by name. */ like?: RegExp }[] = [
   { name: "Second chances", tags: ["putback", "second_chance"], like: /put ?back|tip.?in|o.?board|off.* rebound/i },
   { name: "Out of bounds", tags: ["blob", "slob"], like: /inbound|\bblob\b|\bslob\b/i },
+  { name: "Sets", tags: ["set"] },
+  { name: "Press break", tags: ["press_break"] },
   { name: "Transition", tags: ["transition", "off_turnover"], like: /transition|fast ?break|turnover|steal/i },
-  { name: "Ball screens", tags: ["pick_roll", "pick_pop", "handoff"], like: /roller|screen|pick|\bpnr\b|\bdho\b/i },
+  { name: "Ball screens", tags: ["ball_screen", "pick_roll", "pick_pop", "handoff"], like: /roller|screen|pick|\bpnr\b|\bdho\b/i },
   { name: "Catch & shoot", tags: ["catch_shoot", "drive_kick"], like: /catch|spot.?up|kick/i },
   { name: "Off the ball", tags: ["cut", "off_screen"], like: /\bcut|back ?door/i },
   { name: "Off the dribble", tags: ["isolation", "drive_left", "drive_right", "crossover", "spin", "pull_up", "finish_left", "finish_right"], like: /\bjab|drive|drove|\biso|pull.?up|euro|hesi|step.?back|cross|spin/i },
-  { name: "Inside", tags: ["post_up"], like: /post|paint|dunk|lay.?up|floater|hook|jump stop|up and under|up & under/i },
+  { name: "Inside", tags: ["post_up", "custom:Floater"], like: /post|paint|dunk|lay.?up|floater|hook|jump stop|up and under|up & under/i },
   { name: "Broken plays", tags: ["broken_play"], like: /broken|loose/i },
 ];
 export const GROUP_ORDER = [...GROUPS.map((g) => g.name), YOURS, FOULED, NO_TYPE];

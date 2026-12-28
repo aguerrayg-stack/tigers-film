@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CUSTOM_MAX, labelOn, PLAY_TAGS, TAG_ROWS, tagInfo, tagNamed, type PlayTag, type Tagged } from "@/lib/playTags";
+import { buttonFor, CUSTOM_MAX, labelOn, PLAY_TAGS, TAG_ROWS, tagInfo, tagNamed, type PlayTag, type Tagged } from "@/lib/playTags";
 import type { ClipEvent } from "@/lib/types";
 
 const YOURS_SHOWN = 6;
@@ -10,10 +10,11 @@ const YOURS_SHOWN = 6;
 export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext }: {
   event: ClipEvent; tags: Tagged[]; /** Tags this staff made up. */ custom: PlayTag[]; isCoach: boolean; onToggle: (tag: PlayTag) => void; onNext?: () => void;
 }) {
-  const by = new Map(tags.map((t) => [t.tag, t.by]));
+  const by = new Map<PlayTag, Tagged["by"]>();
+  for (const t of tags) if (by.get(buttonFor(t.tag)) !== "coach") by.set(buttonFor(t.tag), t.by);
   const [name, setName] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.points || event.points == null || t.points.includes(event.points));
+  const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.old);
 
   useEffect(() => {
     if (!isCoach) return;
