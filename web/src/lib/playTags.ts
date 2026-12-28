@@ -161,13 +161,16 @@ export function tagsFromTally(sourceId: string, plays: TallyEventRow[]): PlayTag
 /** Baskets that count: not thrown out, with a team and points. */
 export const isBasket = (e: ClipEvent) => !e.extra?.rejected && !!e.side && (e.points ?? 0) > 0;
 
+/** A missed shot or free throw found on the film that the coach hasn't thrown out. */
+export const isMiss = (e: ClipEvent) => !e.extra?.rejected && (e.type === "missed_fg" || e.type === "ft_missed");
+
 /** Every basket's tags: what the coach tapped, plus what the Tally proves unless the coach took it off. */
 export function tagsByEvent(events: ClipEvent[], plays: TallyEventRow[], rows: TagRow[]) {
   // Matched on the running score, so this works for a side the Tally tracked as a team too.
   const tallyId = new Map([...matchTally(events, plays, "us"), ...matchTally(events, plays, "opp")].map((m) => [m.eventId, m.tallyId]));
   const out = new Map<string, Tagged[]>();
   for (const e of events) {
-    if (!isBasket(e)) continue;
+    if (!isBasket(e) && !isMiss(e)) continue;
     const mine = rows.filter((r) => r.event_id === e.id);
     const said = new Map(mine.map((r) => [r.tag, r.value !== "no"]));
     const id = tallyId.get(e.id);

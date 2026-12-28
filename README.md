@@ -42,7 +42,21 @@ Tested on Tigers at McAllen (12/10): 54 score changes, final 56-53, every quarte
 
 Opponent field goals named correctly: Weslaco High 24 of 30 (a game it had never seen; 18 of 18 when sure), Weslaco East 6 of 10 (3 of 4 when sure).
 
-The models are in `engine/tigers_engine/models`: `ball` and `numbers` were trained for this project, `pose` is Ultralytics YOLO11s-pose. All three build on Ultralytics YOLO11 (AGPL-3.0).
+## Missed shots from the film
+
+**Find missed shots** (game page, Setup) has the Mac watch both hoops through the whole game (`shots.py`), then sorts what it saw (`misses.py`). It needs the made baskets first: a miss is a shot with no score change after it. The clips are on the Film tab under **Missed**.
+
+- A shot counts when the ball gets above the rim and comes down at it. Blocked shots and putbacks tried within a second or two of another miss are the ones it leaves out most.
+- **Team**: by the hoop, which each made basket gives away. The teams switch once, at halftime.
+- **Free throws**: the game clock is stopped while they are shot. When the clock can't be read, the ball's path from the line decides.
+- **Fouls**: a miss followed by a stopped clock and free throws at that hoop gets a note, because a fouled miss isn't a missed shot in the box score.
+- If one team's score is cut off in the film, only the misses of the team whose score shows are listed.
+- The shooter isn't read. The coach can pick one, change the team, or press **Not a missed shot**. Those stay as they are when the job runs again; so do tagged ones.
+- It watches a minute of film at a time and picks up where it left off after a restart.
+
+Checked against Hudl's shot chart: Weslaco High (never seen before) 100 of 109 shots found, 54 of 62 misses, and about 6 of 141 finds weren't shots. Weslaco East, start to finish with makes taken out: 37 of 46 misses listed, no wrong teams, one make listed as a miss. Weslaco High (only Weslaco's score is in the picture): 23 of its 29 misses, one make listed as a miss.
+
+The models are in `engine/tigers_engine/models`: `rim` (ball and hoop, any picture size), `ball` and `numbers` were trained for this project, `pose` is Ultralytics YOLO11s-pose. All three build on Ultralytics YOLO11 (AGPL-3.0).
 
 ## Setup
 

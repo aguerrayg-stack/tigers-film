@@ -12,6 +12,7 @@ import Lineups from "@/components/Lineups";
 import { fmtDate } from "@/lib/season";
 import { fillPeriods } from "@/lib/scorers";
 import MadeBaskets from "@/components/MadeBaskets";
+import MissedShots from "@/components/MissedShots";
 import GameShotsSection from "@/components/GameShotsSection";
 import OpponentRoster from "@/components/OpponentRoster";
 import PlayTypes from "@/components/PlayTypes";
@@ -39,7 +40,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
       supabase.from("engine_heartbeats").select("host, seen_at, version").eq("team_id", team.id),
       supabase.from("playlists").select("id, name").eq("team_id", team.id).order("created_at", { ascending: false }),
       supabase.from("tally_imports").select("id, file_name, kind, row_count, imported_at").eq("game_id", id).order("imported_at", { ascending: false }),
-      supabase.from("engine_jobs").select("id, kind, status, progress, message, created_at").eq("game_id", id).in("kind", ["find_makes", "read_scorers"])
+      supabase.from("engine_jobs").select("id, kind, status, progress, message, created_at").eq("game_id", id).in("kind", ["find_makes", "read_scorers", "find_misses"])
         .order("created_at", { ascending: false }).limit(20),
       // Missing until migration 20261218050000 is run; the page works without it.
       supabase.from("tally_events").select("source_id, seq, tapped_at, side, jersey, player_name, type, period, x, y, clock_s, extra").eq("game_id", id).order("seq"),
@@ -66,7 +67,9 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
   const isCoach = role === "coach";
   const lines = (stats ?? []) as StatLine[];
   const all = fillPeriods((events ?? []) as ClipEvent[]);
-  const auto = all.filter((e) => e.source === "auto");
+  const found = all.filter((e) => e.source === "auto");
+  const misses = found.filter((e) => e.type === "missed_fg" || e.type === "ft_missed");
+  const auto = found.filter((e) => !misses.includes(e));
   const coachClips = all.filter((e) => e.source !== "auto");
   const ourName = scouting ? g.other_team || "Other team" : team.short_name || team.name;
   const hasFilm = !!g.film_source;
@@ -78,6 +81,21 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
     readJob: (jobs?.find((j) => j.kind === "read_scorers") ?? null) as EngineJob | null,
     oppRoster, tagRows: (tagRows ?? []) as TagRow[], teamTags,
   };
+  const missProps = {
+    game: g, events: misses, stats: lines, ourName, isCoach, oppRoster, tagRows: basketProps.tagRows, teamTags, hasMakes: auto.length > 0,
+    job: (jobs?.find((j) => j.kind === "find_misses") ?? null) as EngineJob | null,
+  };
+  const showMisses = sp.show === "misses" && misses.length > 0;
+  const switcher = misses.length > 0 && (
+    <nav className="grid grid-cols-2 gap-1 rounded-xl bg-panel p-1 text-center text-sm" aria-label="Makes or misses">
+      {([["Made", auto, false], ["Missed", misses, true]] as const).map(([label, list, on]) => (
+        <Link key={label} href={`${href("film")}${on ? "&show=misses" : ""}`} scroll={false} aria-current={showMisses === on ? "page" : undefined}
+          className={`rounded-lg px-3 py-1.5 ${showMisses === on ? "bg-accent font-semibold text-black" : "text-white/70 hover:text-white"}`}>
+          {label} <span className="tabular-nums opacity-70">{list.filter((e) => !e.extra?.rejected).length}</span>
+        </Link>
+      ))}
+    </nav>
+  );
   const has = g.our_score != null && g.opp_score != null;
   const won = has && g.our_score! > g.opp_score!, lost = has && g.our_score! < g.opp_score!;
 
@@ -109,7 +127,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
 
       {tab === "film" && (
         <>
-          {auto.length > 0 ? <MadeBaskets key="film" {...basketProps} /> : (
+          {showMisses ? <MissedShots key="misses" {...missProps} switcher={switcher} /> : auto.length > 0 ? <MadeBaskets key="film" {...basketProps} switcher={switcher} /> : (
             <section className="card space-y-2">
               <h2 className="text-lg font-semibold">No baskets yet</h2>
               <p className="muted">{hasFilm ? "The film is linked. Have your Mac find the made baskets, and they show up here." : "Link the game film first. Your Mac finds the made baskets and they show up here."}</p>
@@ -142,6 +160,7 @@ export default async function GamePage({ params, searchParams }: PageProps<"/gam
             <div className="space-y-4">
               <FilmPanel game={g} files={(files ?? []) as EngineFile[]} beats={beats ?? []} isCoach={isCoach} />
               <MadeBaskets key="setup" view="setup" {...basketProps} />
+              <MissedShots key="setup-misses" view="setup" {...missProps} />
             </div>
             <div className="space-y-4">
               <TallyImport game={g} imports={imports ?? []} isCoach={isCoach} />
