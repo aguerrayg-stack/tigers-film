@@ -54,6 +54,12 @@ export default function ScoutReport({ folder, reports, isCoach, url }: { folder:
         )}
         {cur && (url ? <PrintLink url={url} /> : <OpenPdf path={cur.path} />)}
       </div>
+      {isCoach && reports.coaches && !reports.players && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-panel px-4 py-3">
+          <p className="min-w-0 flex-1 basis-64 text-sm"><b>Players can&apos;t see this one.</b> <span className="text-white/65">It has the coaches&apos; plan in it. To put a report on the players&apos; link, add the PDF with &quot;Players&quot; in its file name.</span></p>
+          <button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Adding…" : "Add players' page"}</button>
+        </div>
+      )}
       {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}
       {cur ? <Pages key={cur.path} path={cur.path} url={url} /> : (
         <div className="rounded-2xl bg-panel px-5 py-10 text-center">
