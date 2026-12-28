@@ -237,9 +237,9 @@ function Shooter({ e, scorers, busy, names, onPick, onSide, onReject }: {
   return (
     <div className="space-y-2">
       {e.side && (
-        <div className="flex gap-2">
+        <div className="flex gap-2 group-data-[big]:lg:flex-wrap">
           {options.length > 0 && (
-            <select className="input" aria-label="Who shot it" disabled={busy} value={chosen} onChange={(ev) => onPick(e, options.find((s) => s.key === ev.target.value) ?? null)}>
+            <select className="input group-data-[big]:lg:basis-full" aria-label="Who shot it" disabled={busy} value={chosen} onChange={(ev) => onPick(e, options.find((s) => s.key === ev.target.value) ?? null)}>
               <option value="">Who shot it?</option>
               {options.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>

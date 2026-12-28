@@ -47,7 +47,7 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
   if (!isCoach) return tags.length ? <TagChips tags={tags} /> : null;
   return (
     <div className="space-y-2 group-data-[side]:lg:space-y-1.5">
-      <p className="hidden text-xs text-white/55 group-data-[big]:block">Tap every tag that fits. A clip can have several.</p>
+      <p className="hidden text-xs text-white/55 group-data-[big]:max-lg:block">Tap every tag that fits. A clip can have several.</p>
       {TAG_ROWS.map((row) => (
         <div key={row} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${row} tags`}>
           <span className="w-full text-xs text-white/50 sm:w-14 group-data-[big]:w-full group-data-[side]:w-full">{row}</span>

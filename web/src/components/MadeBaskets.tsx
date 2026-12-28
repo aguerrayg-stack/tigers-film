@@ -541,8 +541,8 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
       )}
       {!e.extra?.rejected && !e.confirmed_at && isCoach ? (
         <div className="space-y-2">
-          <div className="flex gap-2">
-            <select className="input" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
+          <div className="flex gap-2 group-data-[big]:lg:flex-wrap">
+            <select className="input group-data-[big]:lg:basis-full" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
               <option value="">Who scored?</option>
               {fromTally && (
                 <optgroup label={`${SOURCE[tally?.by ?? "tally"]} says`}>
@@ -573,7 +573,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
                 {plays.map((p) => <option key={p.play} value={p.play}>{p.label}</option>)}
               </select>
             )}
-            <button className="btn-ghost" disabled={busy || e.clip_status !== "ready"} onClick={() => onEarlier(e)}>Basket is earlier: start 15 s sooner</button>
+            <button className="btn-ghost" disabled={busy || e.clip_status !== "ready"} title="The basket happened before this clip starts" onClick={() => onEarlier(e)}><span className="group-data-[big]:lg:hidden">Basket is earlier: start</span><span className="hidden group-data-[big]:lg:inline">Start</span> 15 s sooner</button>
             <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
           </div>
         </div>
