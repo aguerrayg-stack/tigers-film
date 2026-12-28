@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtTime } from "@/lib/season";
+import { countTags } from "@/lib/clipTags";
 import type { ClipEvent } from "@/lib/types";
 import ClipPlayer from "./ClipPlayer";
 import Watch, { canWatch } from "./Watch";
@@ -15,18 +16,24 @@ type Kind = (typeof KINDS)[number][0];
 const kindOf = (e: ClipEvent): Kind => (e.type === "ft_made" ? "ft" : e.points === 3 ? "three" : "two");
 
 /** Plays clips one after another, with the list beside the film, split by game. */
-export default function PlaylistPlayer({ items, isCoach, filters = false, tags = {} }: {
-  items: Item[]; isCoach: boolean; /** Tag names by event id. */ tags?: Record<string, string[]>; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean;
+export default function PlaylistPlayer({ items, isCoach, filters = false, names = false, tags = {} }: {
+  items: Item[]; isCoach: boolean; /** Tag names by event id. */ tags?: Record<string, string[]>; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean; /** A whole team's baskets: put the scorer on each line. */ names?: boolean;
 }) {
   const router = useRouter();
   const [i, setI] = useState(0);
   const [auto, setAuto] = useState(true);
   const [kind, setKind] = useState<Kind>("all");
   const [game, setGame] = useState("");
+  const [tag, setTag] = useState("");
   const [watching, setWatching] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const shown = items.filter((it) => (!game || it.events.game_id === game) && (kind === "all" || kindOf(it.events) === kind));
+  // Each filter counts what the other two leave.
+  const fits = (it: Item, skip?: "kind" | "tag") => (!game || it.events.game_id === game)
+    && (skip === "kind" || kind === "all" || kindOf(it.events) === kind) && (skip === "tag" || !tag || !!tags[it.events.id]?.includes(tag));
+  const shown = items.filter((it) => fits(it));
+  const tagCounts = filters ? countTags(items.filter((it) => fits(it, "tag")).map((it) => it.events.id), tags) : [];
+  if (tag && !tagCounts.some(([t]) => t === tag)) tagCounts.push([tag, 0]);
   const at = Math.min(i, shown.length - 1);
   const cur = shown[at];
 
@@ -53,7 +60,8 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
     if (last?.id === it.events.game_id) last.list.push(it); else groups.push({ id: it.events.game_id, g: it.events.games, from: n, list: [it] });
   });
   // One player's list doesn't need their name on every line.
-  const title = (it: Item) => {
+  const title = (it: Item) => (names ? `${it.events.extra?.scorer_label ?? `#${it.events.jersey_read}`}, ${shot(it).toLowerCase()}` : shot(it));
+  const shot = (it: Item) => {
     if (!filters) return it.events.title ?? "Clip";
     if (it.events.type === "ft_made") return (it.events.points ?? 1) > 1 ? `${it.events.points} free throws` : "Free throw";
     return it.events.points === 3 ? "Three" : it.events.extra?.play === "and_one" ? "And-one" : "Two";
@@ -89,7 +97,7 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
             {cur.note && <p className="text-accent">{cur.note}</p>}
             {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}
           </>
-        ) : <p className="rounded-2xl bg-panel p-4 muted">No clips like that. Pick another game or shot.</p>}
+        ) : <p className="rounded-2xl bg-panel p-4 muted">No clips like that. Pick another game, shot or play type.</p>}
       </div>
       <div className="flex min-w-0 flex-col gap-2 lg:max-h-[calc(100dvh-9rem)]">
         {filters && games.length > 1 && (
@@ -101,12 +109,18 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
         {filters && (
           <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Kind of shot">
             {KINDS.map(([k, label]) => {
-              const n = items.filter((it) => (!game || it.events.game_id === game) && (k === "all" || kindOf(it.events) === k)).length;
+              const n = items.filter((it) => fits(it, "kind") && (k === "all" || kindOf(it.events) === k)).length;
               return (k === "all" || n > 0 || kind === k) && (
                 <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setI(0); }} className={`seg px-2 ${kind === k ? "seg-on" : ""}`}>{label} <span className="opacity-70">{n}</span></button>
               );
             })}
           </div>
+        )}
+        {filters && tagCounts.length > 0 && (
+          <select className="input" aria-label="Play type" value={tag} onChange={(e) => { setTag(e.target.value); setI(0); }}>
+            <option value="">All play types</option>
+            {tagCounts.map(([t, n]) => <option key={t} value={t}>{t} ({n})</option>)}
+          </select>
         )}
         <div ref={list} className="min-h-0 overflow-y-auto rounded-2xl bg-panel p-2">
           {groups.map((gr) => (
