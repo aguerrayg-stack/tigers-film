@@ -5,8 +5,23 @@ import type { ClipEvent } from "./types";
 export type ScorerMatch = TallyMatch & {
   side: "us" | "opp";
   /** Where the scorer came from. */
-  by: "tally" | "scoreboard" | "both" | "film";
+  by: "tally" | "scoreboard" | "both" | "film" | "hudl";
 };
+
+/**
+ * A basket from Hudl's play list, where people wrote down the scorer. When the Tally's running score
+ * leads to someone else, one of the two is wrong and the coach decides.
+ */
+function fromHudl(e: ClipEvent, side: "us" | "opp", hudl: string, t: TallyMatch | undefined): ScorerMatch {
+  const known = t?.confident ? t : null;
+  if (t?.jersey && t.jersey !== hudl) {
+    return { ...t, side, by: "tally", confident: false, why: `Hudl says #${hudl}${e.extra?.hudl_name ? ` ${e.extra.hudl_name}` : ""}. Check the clip.` };
+  }
+  return {
+    eventId: e.id, side, jersey: hudl, name: t?.name ?? e.extra?.hudl_name ?? null, by: known?.jersey ? "tally" : "hudl",
+    play: known?.play ?? playOf(e), confident: true, basketAt: null, spot: known?.spot ?? null, why: known?.jersey ? "Hudl has the same player." : "",
+  };
+}
 
 /**
  * Who made each basket, from the sources that know: the Tiger Tally's tap order, the
@@ -23,6 +38,11 @@ export function matchScorers(events: ClipEvent[], plays: TallyEventRow[]): Score
     if (e.source !== "auto" || !e.side || e.extra?.rejected) continue;
     const side = e.side;
     const t = tally.get(e.id);
+    const hudl = e.extra?.hudl_jersey;
+    if (hudl) {
+      out.push(fromHudl(e, side, hudl, t));
+      continue;
+    }
     const board = e.extra?.board_jersey ?? null;
     if (!board) {
       const film = e.extra?.film_jersey;
