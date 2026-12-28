@@ -35,26 +35,27 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
     setName(null);
   }
 
-  // A long list of made-up tags folds, but one that is on this basket always shows.
+  // In the page a long list of made-up tags folds, but one that is on this clip always shows. The big view has room for all.
   const inRow = (row: string) => {
     const all = offered.filter((t) => t.row === row);
-    if (row !== "Yours" || more || all.length <= YOURS_SHOWN + 1) return { shown: all, hidden: 0 };
-    const shown = all.filter((t, i) => i < YOURS_SHOWN || by.has(t.tag));
-    return { shown, hidden: all.length - shown.length };
+    const folded = row !== "Yours" || more || all.length <= YOURS_SHOWN + 1 ? []
+      : all.filter((t, i) => i >= YOURS_SHOWN && !by.has(t.tag));
+    return { all, folded };
   };
 
   if (!isCoach) return tags.length ? <TagChips tags={tags} /> : null;
   return (
     <div className="space-y-2 group-data-[side]:lg:space-y-1.5">
+      <p className="hidden text-xs text-white/55 group-data-[big]:block">Tap every tag that fits. A clip can have several.</p>
       {TAG_ROWS.map((row) => (
         <div key={row} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${row} tags`}>
           <span className="w-full text-xs text-white/50 sm:w-14 group-data-[big]:w-full group-data-[side]:w-full">{row}</span>
-          {inRow(row).shown.map((t) => {
+          {inRow(row).all.map((t) => {
             const who = by.get(t.tag);
             return (
               <button key={t.tag} type="button" aria-pressed={!!who} onClick={() => onToggle(t.tag)}
                 title={who === "tally" ? "From the Tiger Tally. Tap to take it off." : t.hint}
-                className={`inline-flex min-h-9 items-center gap-1.5 group-data-[big]:lg:min-h-8 group-data-[big]:lg:px-2 group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px] rounded-lg border px-2.5 text-sm transition ${
+                className={`${inRow(row).folded.includes(t) ? "hidden group-data-[big]:inline-flex" : "inline-flex"} min-h-9 items-center gap-1.5 group-data-[big]:lg:min-h-8 group-data-[big]:lg:px-2 group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px] rounded-lg border px-2.5 text-sm transition ${
                   who === "coach" ? "border-accent bg-accent font-semibold text-black"
                     : who === "tally" ? "border-accent bg-accent/15 text-accent-2"
                     : "border-line bg-white/[0.02] text-white/75 hover:border-accent/60 hover:text-white"}`}>
@@ -63,8 +64,8 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
               </button>
             );
           })}
-          {inRow(row).hidden > 0 && (
-            <button type="button" className="min-h-9 rounded-lg px-2.5 text-sm text-white/60 hover:bg-white/5 hover:text-white group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px]" onClick={() => setMore(true)}>{inRow(row).hidden} more</button>
+          {inRow(row).folded.length > 0 && (
+            <button type="button" className="min-h-9 rounded-lg px-2.5 text-sm text-white/60 group-data-[big]:hidden hover:bg-white/5 hover:text-white group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px]" onClick={() => setMore(true)}>{inRow(row).folded.length} more</button>
           )}
           {row === "Yours" && (name == null ? (
             <button type="button" className="min-h-9 rounded-lg border border-dashed border-line px-2.5 text-sm group-data-[side]:lg:min-h-7 group-data-[side]:lg:px-2 group-data-[side]:lg:text-[13px] text-white/75 hover:border-accent/60 hover:text-white" onClick={() => setName("")}>+ New tag</button>

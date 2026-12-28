@@ -173,15 +173,16 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
 
   return (
     <section className="space-y-2" aria-label="Missed shots">
-      <WatchAndTag side film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
-        position="" onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
+      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
+        position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
         below={<>
           <BasketStrip baskets={shown} current={current?.id ?? null} tagged={new Set([...tags].filter(([, t]) => t.length).map(([id]) => id))} onPick={setSel} />
-          <div className="flex flex-wrap items-center gap-2 group-data-[big]:hidden">
+          <div className="flex flex-wrap items-center gap-2">
             {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching(true)}>Watch full screen</button>}
             {undoButton}{message}
           </div>
-        </>}>
+        </>}
+        top={<>
         {switcher}
         <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which missed shots">
           {filters.map(([f, label]) => (
@@ -190,8 +191,10 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
             </button>
           ))}
         </div>
+        </>}>
         {current ? (
-          <div className="space-y-3 rounded-xl bg-panel p-3.5">
+          <div className="flex flex-col gap-3 rounded-xl bg-panel p-3.5 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
+            <div className="space-y-3 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
             <div>
               <p className="text-[13px] text-white/60">
                 Miss {at + 1} of {shown.length} · {quarter(current)}{current.game_clock && ` ${current.game_clock}`} · film {fmtTime(current.t_event_s ?? current.t_start_s)}
@@ -204,6 +207,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
             {isCoach && (current.extra?.rejected
               ? <button className="btn-ghost" disabled={busy} onClick={() => putBack(current)}>Put back</button>
               : <Shooter key={`${current.id}:${current.side}`} e={current} scorers={scorers} busy={busy} onPick={setShooter} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />)}
+            </div>
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
             )}
