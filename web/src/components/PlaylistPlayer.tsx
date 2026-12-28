@@ -5,15 +5,19 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtTime } from "@/lib/season";
 import { oncePerFoul, withFoul } from "@/lib/fouls";
-import { FOULED, fitsTags, GROUP_ORDER, mainGroup, pickedLabel, tagGroups } from "@/lib/tagGroups";
+import { DEFENSE, FOULED, fitsTags, GROUP_ORDER, mainGroup, tagGroups } from "@/lib/tagGroups";
 import type { ClipEvent } from "@/lib/types";
+import { useClipUrls } from "./ClipLinks";
 import ClipPlayer from "./ClipPlayer";
 import TagPicker from "./TagPicker";
+import Thumb from "./Thumb";
 import Watch, { canWatch } from "./Watch";
 
 type Item = { id: string; note: string | null; events: ClipEvent & { games: { opponent: string; game_date: string; film_source: string | null; film_url: string | null } } };
 
-const KINDS = [["all", "All"], ["three", "Threes"], ["two", "Twos"], ["foul", "Fouled"]] as const;
+const KINDS = [["all", "Any shot"], ["three", "Threes"], ["two", "Twos"]] as const;
+const CHIP = "shrink-0 rounded-lg border px-3 py-1.5 text-sm whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
+const ON = "border-accent bg-accent font-semibold text-black", OFF = "border-line hover:border-accent/60";
 type GroupBy = "play" | "game" | "player";
 type Kind = (typeof KINDS)[number][0];
 
@@ -29,14 +33,16 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   const [game, setGame] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [choosing, setChoosing] = useState(false);
+  /** Clips ticked to watch by themselves, by item id. */
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const { urls } = useClipUrls(items.flatMap((it) => (canWatch(it.events) ? [it.events.clip_path!] : [])));
   // Play types once most clips have one. A playlist the coach put in order keeps its order.
   const [by, setBy] = useState<GroupBy>(() => (filters && items.filter((it) => tags[it.events.id]?.length).length * 2 > items.length ? "play" : "game"));
   const [watching, setWatching] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const list = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null), film = useRef<HTMLDivElement>(null);
   const tagsOf = (it: Item) => withFoul(tags[it.events.id] ?? [], fouled.has(it.events.id));
-  // An and-one is a two and a foul.
-  const isKind = (it: Item, k: Kind) => k === "all" || (k === "foul" ? fouled.has(it.events.id) : it.events.type !== "ft_made" && (it.events.points === 3) === (k === "three"));
+  const isKind = (it: Item, k: Kind) => k === "all" || (it.events.type !== "ft_made" && (it.events.points === 3) === (k === "three"));
   // Each filter counts what the others leave.
   const fits = (it: Item, skip?: "kind" | "tag") => (!game || it.events.game_id === game)
     && (skip === "kind" || isKind(it, kind)) && (skip === "tag" || fitsTags(tagsOf(it), picked));
@@ -82,9 +88,18 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
     return (it.events.points === 3 && it.events.extra?.play !== "and_one" ? "Three" : "Two") + (fouled.has(it.events.id) ? ", fouled" : "");
   };
 
-  const under = (it: Item) => [...tagsOf(it).filter((t) => t !== FOULED), by !== "game" && games.length > 1 ? `vs ${it.events.games.opponent}` : ""].filter(Boolean).join(", ");
+  const picks = items.filter((it) => ticked.has(it.id));
+  const tick = (id: string) => setTicked((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
+  // One tap on a play type watches just those. Its tags come from every clip, so a filter never hides part of it.
+  const kinds = tagGroups(allTags).filter((g) => g.name !== DEFENSE);
+  const chosen = kinds.find((g) => g.tags.length === picked.length && g.tags.every(([t]) => picked.includes(t)));
+  const rest = filters ? items.filter((it) => fits(it, "tag")).map(tagsOf) : [];
+  const more = [game, kind !== "all", picked.length > 0 && !chosen].filter(Boolean).length;
+  // On a phone the list is under the film: bring the film back up.
+  const play = (n: number) => { setI(n); if (window.innerWidth < 1024) film.current?.scrollIntoView({ behavior: "smooth" }); };
+  const pick = (t: string[]) => { setPicked(t); setI(0); };
 
-  const watchable = shown.filter((it) => canWatch(it.events));
+  const watchable = (picks.length ? picks : shown).filter((it) => canWatch(it.events));
   if (watching && watchable.length) {
     return (
       <Watch start={cur?.events.id} onClose={(id) => { setWatching(false); const n = shown.findIndex((it) => it.events.id === id); if (n >= 0) setI(n); }}
@@ -98,83 +113,101 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   }
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
-      <div className="min-w-0 space-y-3">
-        {cur ? (
-          <>
-            <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onEnded={() => auto && at < shown.length - 1 && setI(at + 1)} />
-            <div className="flex flex-wrap items-center gap-2">
-              <button className="btn-ghost" disabled={at === 0} onClick={() => setI(at - 1)}>Back</button>
-              <button className="btn" disabled={at === shown.length - 1} onClick={() => setI(at + 1)}>Next</button>
-              {watchable.length > 0 && <button type="button" className="btn-ghost" onClick={() => setWatching(true)}>Watch full screen</button>}
-              <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}</span></p>
-              <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
-              {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
-            </div>
-            {tagsOf(cur).length > 0 && <p className="flex flex-wrap gap-1.5">{tagsOf(cur).map((t) => <span key={t} className="chip">{t}</span>)}</p>}
-            {cur.note && <p className="text-accent">{cur.note}</p>}
-            {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}
-          </>
-        ) : <p className="rounded-2xl bg-panel p-4 muted">No clips like that. Pick another game, shot or play type.</p>}
-      </div>
-      <div className="flex min-w-0 flex-col gap-2 lg:max-h-[calc(100dvh-9rem)]">
-        {filters && games.length > 1 && (
-          <select className="input" aria-label="Game" value={game} onChange={(e) => { setGame(e.target.value); setI(0); }}>
-            <option value="">All games</option>
-            {games.map(([id, g]) => <option key={id} value={id}>{g.opponent}, {fmtDate(g.game_date)}</option>)}
-          </select>
-        )}
-        {filters && (
-          <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Kind of shot">
-            {KINDS.map(([k, label]) => {
-              const n = items.filter((it) => fits(it, "kind") && isKind(it, k)).length;
-              return (k === "all" || n > 0 || kind === k) && (
-                <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setI(0); }} className={`seg px-2 ${kind === k ? "seg-on" : ""}`}>{label} <span className="opacity-70">{n}</span></button>
-              );
-            })}
-          </div>
-        )}
-        {filters && (
-          <div className="flex gap-2">
-            <select className="input min-w-0 flex-1" aria-label="Group clips by" value={by} onChange={(e) => { setBy(e.target.value as GroupBy); setI(0); }}>
+    // The row of play types takes its height from the film, so the buttons under it stay on a laptop screen.
+    <div className={`space-y-3 ${filters ? "[--above:3.25rem]" : ""}`}>
+      {filters && (
+        <div className="flex items-start gap-2">
+          {choosing ? <p className="flex-1 self-center text-sm text-white/65">Take several play types, leave out a tag, or narrow it down.</p> : <div role="group" aria-label="Watch a play type" className="-mx-1 flex min-w-0 flex-1 gap-1.5 overflow-x-auto px-1 py-0.5 lg:flex-wrap">
+            <button type="button" aria-pressed={!picked.length} onClick={() => pick([])} className={`${CHIP} ${picked.length ? OFF : ON}`}>All <span className="opacity-70">{rest.length}</span></button>
+            {kinds.map((g) => (
+              <button key={g.name} type="button" aria-pressed={chosen === g} onClick={() => pick(chosen === g ? [] : g.tags.map(([t]) => t))} className={`${CHIP} ${chosen === g ? ON : OFF}`}>
+                {g.name} <span className="opacity-70">{rest.filter((t) => g.tags.some(([x]) => t.includes(x))).length}</span>
+              </button>
+            ))}
+          </div>}
+          <button type="button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)} className={`btn-ghost shrink-0 py-1.5 ${more ? "border-accent text-accent" : ""}`}>
+            Filter{more ? ` (${more})` : ""}<span aria-hidden="true" className="text-white/50">{choosing ? "▴" : "▾"}</span>
+          </button>
+        </div>
+      )}
+      {filters && choosing && (
+        <div className="grid gap-4 rounded-2xl bg-panel p-4 md:grid-cols-[14rem_minmax(0,1fr)]">
+          <div className="space-y-2">
+            {games.length > 1 && (
+              <select className="input" aria-label="Game" value={game} onChange={(e) => { setGame(e.target.value); setI(0); }}>
+                <option value="">All games</option>
+                {games.map(([id, g]) => <option key={id} value={id}>{g.opponent}, {fmtDate(g.game_date)}</option>)}
+              </select>
+            )}
+            <select className="input" aria-label="Kind of shot" value={kind} onChange={(e) => { setKind(e.target.value as Kind); setI(0); }}>
+              {KINDS.map(([k, label]) => <option key={k} value={k}>{label} ({items.filter((it) => fits(it, "kind") && isKind(it, k)).length})</option>)}
+            </select>
+            <select className="input" aria-label="Group clips by" value={by} onChange={(e) => { setBy(e.target.value as GroupBy); setI(0); }}>
               <option value="play">Grouped by play type</option>
               <option value="game">Grouped by game</option>
               {names && <option value="player">Grouped by player</option>}
             </select>
-            <button type="button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)} className={`btn-ghost min-w-0 max-w-[55%] ${picked.length ? "border-accent text-accent" : ""}`}>
-              <span className="truncate">{pickedLabel(picked, tagGroups(allTags)) || "Play types"}</span><span aria-hidden="true" className="text-white/50">{choosing ? "▴" : "▾"}</span>
-            </button>
+            {more > 0 && <button type="button" className="btn-ghost w-full justify-center" onClick={() => { setGame(""); setKind("all"); pick([]); }}>Clear filters</button>}
           </div>
-        )}
-        {filters && choosing && (
-          <div className="shrink-0 rounded-2xl bg-panel p-3 lg:max-h-[45dvh] lg:overflow-y-auto">
-            <TagPicker all={allTags} left={items.filter((it) => fits(it, "tag")).map(tagsOf)} picked={picked} onPick={(t) => { setPicked(t); setI(0); }} />
+          <TagPicker all={allTags} left={rest} picked={picked} onPick={pick} />
+        </div>
+      )}
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+        <div ref={film} className="min-w-0 scroll-mt-16 space-y-3">
+          {cur ? (
+            <>
+              <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onEnded={() => auto && at < shown.length - 1 && setI(at + 1)} />
+              <div className="flex flex-wrap items-center gap-2">
+                <button className="btn-ghost" disabled={at === 0} onClick={() => setI(at - 1)}>Back</button>
+                <button className="btn" disabled={at === shown.length - 1} onClick={() => setI(at + 1)}>Next</button>
+                {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" onClick={() => setWatching(true)}>Watch full screen</button>}
+                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}</span></p>
+                <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
+                {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
+              </div>
+              {tagsOf(cur).length > 0 && <p className="flex flex-wrap gap-1.5">{tagsOf(cur).map((t) => <span key={t} className="chip">{t}</span>)}</p>}
+              {cur.note && <p className="text-accent">{cur.note}</p>}
+              {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}
+            </>
+          ) : <p className="rounded-2xl bg-panel p-4 muted">No clips like that. Pick another play type, or clear the filters.</p>}
+        </div>
+        <div className="flex min-w-0 flex-col rounded-2xl lg:overflow-hidden bg-panel lg:max-h-[calc(100dvh-9rem-var(--above,0rem))]">
+          <div className={`flex min-h-12 items-center gap-2 rounded-t-2xl border-b bg-panel px-3 py-1.5 text-sm ${picks.length ? "border-accent max-lg:sticky max-lg:top-[3.2rem] max-lg:z-10" : "border-line"}`}>
+            {picks.length ? (
+              <>
+                <b className="mr-auto">{picks.length} picked</b>
+                <button type="button" className="btn-ghost py-1.5" onClick={() => setTicked(new Set())}>Clear</button>
+                <button type="button" className="btn py-1.5" disabled={!watchable.length} onClick={() => setWatching(true)}>Watch picked</button>
+              </>
+            ) : <span className="text-white/60">Tap a clip to play it, or tick a few to watch together.</span>}
           </div>
-        )}
-        <div ref={list} className="min-h-0 overflow-y-auto rounded-2xl bg-panel p-2">
-          {groups.map((gr) => (
-            <div key={gr.from} className="pb-2">
-              <p className="flex px-2 py-1.5 text-[13px] font-semibold text-white/70"><span className="min-w-0 flex-1 truncate">{gr.name}</span><span className="font-normal text-white/50 tabular-nums">{gr.list.length}</span></p>
-              <ol>
-                {gr.list.map((it, k) => {
-                  const n = gr.from + k, on = n === at;
-                  return (
-                    <li key={it.id}>
-                      <button onClick={() => setI(n)} aria-current={on || undefined}
-                        className={`flex w-full items-baseline gap-3 rounded-lg px-2 py-2 text-left text-sm ${on ? "bg-accent font-semibold text-black" : "hover:bg-white/5"}`}>
-                        <span className={`w-5 tabular-nums ${on ? "" : "text-white/50"}`}>{n + 1}</span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate">{title(it)}</span>
-                          {filters && under(it) && <span className={`block truncate text-[13px] font-normal ${on ? "text-black/70" : "text-white/55"}`}>{under(it)}</span>}
-                        </span>
-                        <span className={`tabular-nums ${on ? "text-black/70" : "text-white/50"}`}>{it.events.period ? `${it.events.period > 4 ? "OT" : `Q${it.events.period}`}  ` : ""}{fmtTime(it.events.t_event_s ?? it.events.t_start_s)}</span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ol>
-            </div>
-          ))}
+          <div ref={list} className="min-h-0 overflow-y-auto p-2">
+            {groups.map((gr) => (
+              <div key={gr.from} className="pb-2">
+                <p className="flex px-2 py-1.5 text-[13px] font-semibold text-white/70"><span className="min-w-0 flex-1 truncate">{gr.name}</span><span className="font-normal text-white/50 tabular-nums">{gr.list.length}</span></p>
+                <ol>
+                  {gr.list.map((it, k) => {
+                    const n = gr.from + k, on = n === at;
+                    return (
+                      <li key={it.id} className={`flex items-center rounded-lg ${on ? "bg-white/10" : "hover:bg-white/5"}`}>
+                        <button onClick={() => play(n)} aria-current={on || undefined} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1.5 text-left text-sm">
+                          <Thumb event={it.events} url={urls?.get(it.events.clip_path ?? "")} className={`w-24 ${on ? "ring-2 ring-accent" : ""}`} />
+                          <span className="min-w-0 flex-1">
+                            <span className={`block truncate font-semibold ${on ? "text-accent" : ""}`}>{title(it)}</span>
+                            {filters && <span className="line-clamp-1 text-[13px] text-white/65">{tagsOf(it).filter((t) => t !== FOULED).join(", ")}</span>}
+                            <span className="block truncate text-xs text-white/45">{by !== "game" && games.length > 1 ? `vs ${it.events.games.opponent}, ` : ""}{it.events.period ? `${it.events.period > 4 ? "OT" : `Q${it.events.period}`} ` : ""}{fmtTime(it.events.t_event_s ?? it.events.t_start_s)}</span>
+                          </span>
+                        </button>
+                        <label className="flex h-14 w-11 shrink-0 cursor-pointer items-center justify-center">
+                          <input type="checkbox" className="h-5 w-5 accent-accent" checked={ticked.has(it.id)} onChange={() => tick(it.id)} aria-label={`Pick ${title(it)}, ${fmtTime(it.events.t_event_s ?? it.events.t_start_s)}`} />
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

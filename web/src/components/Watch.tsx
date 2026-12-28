@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { useEffect, useRef, useState } from "react";
 import type { ClipEvent } from "@/lib/types";
 import { fitsTags, pickedLabel, tagGroups } from "@/lib/tagGroups";
-import { useClipLinks } from "./ClipLinks";
+import { useClipUrls } from "./ClipLinks";
+import Thumb from "./Thumb";
 import TagPicker from "./TagPicker";
 import Draw, { type Mark } from "./Draw";
 
@@ -27,10 +27,8 @@ export default function Watch({ clips, start, onClose, onEdit }: {
 }) {
   const box = useRef<HTMLDivElement>(null);
   const videos = useRef(new Map<string, HTMLVideoElement>());
-  const links = useClipLinks();
-  const [asked, setUrls] = useState<Map<string, string> | null>(null);
-  const urls = useMemo(() => (links ? new Map(Object.entries(links)) : asked), [links, asked]);
-  const [err, setErr] = useState<string | null>(null);
+  // Links for every clip at once, so the next one is ready before this one ends.
+  const { urls, err } = useClipUrls(clips.map((c) => c.event.clip_path!));
   const [id, setId] = useState<string | null>(start && clips.some((c) => c.event.id === start) ? start : clips[0]?.event.id ?? null);
   const [picked, setPicked] = useState<string[]>([]);
   const [who, setWho] = useState("");
@@ -51,19 +49,6 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   const cur = list[at] as WatchClip | undefined;
   const next = list[at + 1] as WatchClip | undefined;
   const curId = cur?.event.id ?? null;
-
-  // Links for every clip at once, so the next one is ready before this one ends.
-  const paths = [...new Set(clips.map((c) => c.event.clip_path!))].join("\n");
-  useEffect(() => {
-    if (links) return;
-    let gone = false;
-    createClient().storage.from("clips").createSignedUrls(paths.split("\n"), 4 * 60 * 60).then(({ data, error }) => {
-      if (gone) return;
-      if (error) return setErr(error.message);
-      setUrls(new Map((data ?? []).flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl]] : []))));
-    });
-    return () => { gone = true; };
-  }, [links, paths]);
 
   // Take over the screen. Safari on iPhone can't, so there it covers the page instead.
   const close = useRef(() => {});
@@ -234,7 +219,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
                 {c.group && c.group !== list[n - 1]?.group && <p className="px-2 pt-3 pb-1 text-[13px] font-semibold text-white/60">{c.group}</p>}
                 <button type="button" aria-current={c.event.id === curId || undefined} onClick={() => setId(c.event.id)}
                   className={`flex w-full gap-3 rounded-lg px-2 py-2 text-left text-sm ${c.event.id === curId ? "bg-white/10" : "hover:bg-white/5"}`}>
-                  <span className="w-5 text-white/50 tabular-nums">{n + 1}</span>
+                  <Thumb event={c.event} url={urls?.get(c.event.clip_path!)} className="w-20" />
                   <span className="min-w-0 flex-1"><span className="font-semibold">{c.who} <Points c={c} /></span><span className="block truncate text-white/55">{c.tags.join(", ") || c.detail}</span></span>
                 </button>
               </li>
