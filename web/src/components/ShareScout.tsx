@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { codeOf, newShareToken } from "@/lib/shareCode";
 
 /** Coach: a link that opens this team's clips and the players' page of the report without signing in. */
 export default function ShareScout({ teamId, opponent, season }: { teamId: string; opponent: string; season: string }) {
@@ -9,7 +10,7 @@ export default function ShareScout({ teamId, opponent, season }: { teamId: strin
   const [link, setLink] = useState<{ id: string; token: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const url = link ? `${location.origin}/s/${link.token}` : "";
+  const url = link ? `${location.origin}/s/${codeOf(link.token)}` : "";
   const fail = (e: { message: string; code?: string }) =>
     setMsg(/share_links|schema cache/.test(e.message) ? "Sharing needs a one-time database step first: run the share links file in Supabase." : e.message);
 
@@ -26,7 +27,7 @@ export default function ShareScout({ teamId, opponent, season }: { teamId: strin
 
   async function make() {
     setBusy(true); setMsg(null);
-    const token = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const token = newShareToken();
     const { data, error } = await createClient().from("share_links").insert({ team_id: teamId, opponent, season, token }).select("id, token").single();
     setBusy(false);
     if (error) return fail(error);
@@ -59,6 +60,7 @@ export default function ShareScout({ teamId, opponent, season }: { teamId: strin
             <div className="mt-3 flex flex-wrap gap-2">
               <input readOnly value={url} aria-label="Players' link" className="input min-w-0 flex-1 basis-64" onFocus={(e) => e.target.select()} />
               <button type="button" className="btn" onClick={copy}>Copy link</button>
+              {codeOf(link.token) === link.token && <button type="button" className="btn-ghost" disabled={busy} onClick={make} title="The long link keeps working too">Make it shorter</button>}
               <button type="button" className="btn-ghost" disabled={busy} onClick={turnOff}>Turn off</button>
             </div>
           ) : <button type="button" className="btn mt-3" disabled={busy} onClick={make}>{busy ? "One moment…" : "Make the link"}</button>}
