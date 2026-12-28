@@ -55,11 +55,11 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext, 
     <div ref={box} data-big={big || undefined} data-side={!big || undefined}
       className={big ? "group fixed inset-0 z-50 flex flex-col bg-background lg:flex-row"
         : "group flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_24.5rem] lg:gap-4"}>
-      <div className={big ? "flex shrink-0 flex-col justify-center gap-2 p-2 lg:min-w-0 lg:flex-1" : "min-w-0 space-y-3"}>
+      <div className={big ? "flex shrink-0 flex-col justify-center gap-2 p-2 lg:min-w-0 lg:flex-1 lg:gap-1.5" : "min-w-0 space-y-3"}>
         {film}
         {strip}
         {big ? (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 lg:[&>button]:py-1">
             <button type="button" className="btn-ghost" disabled={!onPrev} onClick={onPrev}>‹ Previous</button>
             <button type="button" className="btn-ghost" disabled={!onNext} onClick={onNext}>Next › <kbd className="hidden font-mono text-[10px] text-white/40 sm:inline">N</kbd></button>
             <span className="muted">{position}</span>
@@ -68,7 +68,7 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext, 
           </div>
         ) : below}
       </div>
-      <div className={big ? "min-h-0 flex-1 overflow-y-auto border-t border-line p-4 lg:w-[348px] lg:p-3 lg:flex-none lg:border-t-0 lg:border-l"
+      <div className={big ? "min-h-0 flex-1 overflow-y-auto border-t border-line p-4 lg:w-[264px] lg:px-2.5 lg:py-3 lg:flex-none lg:border-t-0 lg:border-l"
         : "mt-3 flex min-h-0 flex-col lg:mt-0 lg:max-h-[calc(100dvh-8.25rem)]"}>
         <div className={big ? "space-y-4" : "min-h-0 space-y-3 lg:overflow-y-auto"}>{!big && top}{children}</div>
         {!big && (
