@@ -417,8 +417,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
       {jobNote}
       <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
         position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
-        below={<>
-          <BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />
+        strip={<BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />}
+        below={
           <div className="flex flex-wrap items-center gap-2">
             {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching(true)}>Watch full screen</button>}
             {!scouting && confirmed > 0 && <Link className="btn-ghost hidden lg:inline-flex" href="/playlists">Player playlists</Link>}
@@ -426,7 +426,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
             {undoButton}
             {message}
           </div>
-        </>}
+        }
         top={<>
         {switcher}
         <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which baskets">

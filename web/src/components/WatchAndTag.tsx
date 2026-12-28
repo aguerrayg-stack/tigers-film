@@ -6,10 +6,11 @@ import { useEffect, useRef, useState } from "react";
  * The clip with its tags and scorer. In the page the choices of clips are there too; in the big view the
  * film fills the screen with just the tags and the scorer beside it, so a coach never has to leave the film to tag.
  */
-export default function WatchAndTag({ film, children, position, onPrev, onNext, top, below }: {
+export default function WatchAndTag({ film, children, position, onPrev, onNext, top, strip, below }: {
   film: React.ReactNode; children: React.ReactNode; position: string; onPrev?: () => void; onNext?: () => void;
   /** Choices of clips, above the tags. Only in the page: the big view is for the film and its tags. */ top?: React.ReactNode;
-  /** Goes under the film in the page. */ below?: React.ReactNode;
+  /** Every clip in the list, to jump to any of them. Under the film in both views. */ strip?: React.ReactNode;
+  /** Goes under that in the page. */ below?: React.ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [big, setBig] = useState(false);
@@ -54,8 +55,9 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext, 
     <div ref={box} data-big={big || undefined} data-side={!big || undefined}
       className={big ? "group fixed inset-0 z-50 flex flex-col bg-background lg:flex-row"
         : "group flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_24.5rem] lg:gap-4"}>
-      <div className={big ? "flex shrink-0 flex-col justify-center gap-3 p-3 lg:min-w-0 lg:flex-1 lg:p-4" : "min-w-0 space-y-3"}>
+      <div className={big ? "flex shrink-0 flex-col justify-center gap-2 p-2 lg:min-w-0 lg:flex-1" : "min-w-0 space-y-3"}>
         {film}
+        {strip}
         {big ? (
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className="btn-ghost" disabled={!onPrev} onClick={onPrev}>‹ Previous</button>
@@ -66,7 +68,7 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext, 
           </div>
         ) : below}
       </div>
-      <div className={big ? "min-h-0 flex-1 overflow-y-auto border-t border-line p-4 lg:w-[380px] lg:flex-none lg:border-t-0 lg:border-l"
+      <div className={big ? "min-h-0 flex-1 overflow-y-auto border-t border-line p-4 lg:w-[348px] lg:p-3 lg:flex-none lg:border-t-0 lg:border-l"
         : "mt-3 flex min-h-0 flex-col lg:mt-0 lg:max-h-[calc(100dvh-8.25rem)]"}>
         <div className={big ? "space-y-4" : "min-h-0 space-y-3 lg:overflow-y-auto"}>{!big && top}{children}</div>
         {!big && (

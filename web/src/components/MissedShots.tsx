@@ -175,13 +175,13 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
     <section className="space-y-2" aria-label="Missed shots">
       <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
         position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
-        below={<>
-          <BasketStrip baskets={shown} current={current?.id ?? null} tagged={new Set([...tags].filter(([, t]) => t.length).map(([id]) => id))} onPick={setSel} />
+        strip={<BasketStrip baskets={shown} current={current?.id ?? null} tagged={new Set([...tags].filter(([, t]) => t.length).map(([id]) => id))} onPick={setSel} />}
+        below={
           <div className="flex flex-wrap items-center gap-2">
             {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching(true)}>Watch full screen</button>}
             {undoButton}{message}
           </div>
-        </>}
+        }
         top={<>
         {switcher}
         <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which missed shots">
