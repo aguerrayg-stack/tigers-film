@@ -27,7 +27,8 @@ export default async function ImportPage() {
           Pick as many files as you like: Tiger Tally CSVs, Hudl stats CSVs (Reports, Stats, Group by Athlete, Totals, Export)
           and Hudl shot chart PDFs (Reports, Shot Chart, Group by Athlete, Print, Save as PDF). Each file is matched to a game by
           its date and opponent; games that aren&apos;t in the app yet are created. Hudl files don&apos;t say which team they are
-          for, so check &ldquo;Stats for&rdquo; on each one, then import.
+          for, so check &ldquo;Stats for&rdquo; on each one, then import. A &ldquo;Hudl made baskets&rdquo;
+          file adds every basket at its film time, for games whose scoreboard your Mac can&apos;t read.
         </p>
       </div>
       <BulkImport teamId={team.id} games={games} ourPlayerNames={ourPlayerNames} />

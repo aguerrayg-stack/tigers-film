@@ -9,6 +9,7 @@ import { FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCsv, sideTotals, toStat
 import { dateFromFileName, gameFromMeta, saveBoxScore, saveHudlZones } from "@/lib/importTally";
 import { docFromHudlZones, isHudlZonesJson, readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
 import { flipTallyGame, isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
+import { finalScore, isHudlMoments, parseHudlMoments, saveHudlMoments, type HudlMoments } from "@/lib/hudlMoments";
 import { saveHudlShots, saveTallyPlays, saveTallyShots } from "@/lib/importShots";
 
 const OUR_NAMES = ["mercedes", "tigers"];
@@ -22,7 +23,7 @@ export type ExistingGame = { id: string; team_id: string; season: string; game_d
 type Teams = "both" | "us" | "opp";
 
 type Item = {
-  key: string; file: File; kind: "box" | "shots" | "locs"; shots: HudlShotDoc | null; locs: TallyHistoryGame | null; report: TallyReport | null; rawRows: Record<string, string>[]; headers: string[];
+  key: string; file: File; kind: "box" | "shots" | "locs" | "makes"; shots: HudlShotDoc | null; locs: TallyHistoryGame | null; makes: HudlMoments | null; report: TallyReport | null; rawRows: Record<string, string>[]; headers: string[];
   map: Partial<Record<StatField, string>>; sideCol: string; teams: Teams; rows: ParsedRow[];
   date: string; opponent: string; location: string; gameId: string | "new";
   status: "ready" | "saving" | "done" | "error" | "skip"; note: string;
@@ -104,7 +105,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
   async function add(files: FileList) {
     const next: Item[] = [];
     for (const file of Array.from(files)) {
-      const base = { key: `${file.name}-${file.size}-${file.lastModified}`, file, kind: "box" as const, shots: null, locs: null, rawRows: [], headers: [], map: {}, sideCol: "", teams: "both" as Teams, rows: [], report: null,
+      const base = { key: `${file.name}-${file.size}-${file.lastModified}`, file, kind: "box" as const, shots: null, locs: null, makes: null, rawRows: [], headers: [], map: {}, sideCol: "", teams: "both" as Teams, rows: [], report: null,
         date: "", opponent: "", location: "home", gameId: "new" as const };
       try {
         if (/\.json$/i.test(file.name) || file.type === "application/json") {
@@ -119,6 +120,14 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
                 opponent: hit?.opponent ?? g.opponent, location: g.location ?? doc.title?.location ?? "home", gameId: hit?.id ?? "new", status: "ready",
                 note: `Hudl shot chart · ${g.side === "us" ? "Tigers" : "opponent"} · ${charts.length} athletes · FG ${fg.m}-${fg.a}` });
             });
+            continue;
+          }
+          if (isHudlMoments(json)) {
+            const d = parseHudlMoments(json);
+            const hit = matchGame(games, d.date, d.opponent);
+            next.push({ ...base, kind: "makes", makes: d, date: hit?.game_date ?? d.date, opponent: hit?.opponent ?? d.opponent,
+              gameId: hit?.id ?? "new", status: hit ? "ready" : "error",
+              note: hit ? `Hudl made baskets · ${d.makes.length} · ${finalScore(d)} · replaces baskets you haven't confirmed` : "Add this game and link its film first" });
             continue;
           }
           if (!isTallyHistory(json)) throw new Error("not a Tiger Tally history export");
@@ -255,6 +264,12 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
       try {
         let game = games.find((g) => g.id === it.gameId)
           ?? games.find((g) => g.game_date === it.date && sameTeam(g.opponent, it.opponent) && (g.kind === "scouting") === !!it.locs?.scouting);
+        if (it.kind === "makes") {
+          if (!game) throw new Error("Add this game and link its film first, then pick the file again.");
+          const n = await saveHudlMoments(supabase, game.id, game.team_id, it.makes!);
+          update(it.key, { status: "done", gameId: game.id, note: n ? `${n} baskets added; your Mac is cutting the clips` : "Every basket was here already" });
+          continue;
+        }
         if (it.kind === "shots") {
           const side = it.teams === "opp" ? "opp" : "us";
           if (!game) {
@@ -347,7 +362,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
                     <td className="pr-2"><input className="input w-40 py-1" value={it.opponent} disabled={!editable}
                       onChange={(e) => update(it.key, { opponent: e.target.value })} /></td>
                     <td className="pr-2">
-                      <select className="input w-40 py-1" value={it.teams} disabled={!editable || it.kind === "locs"}
+                      <select className="input w-40 py-1" value={it.teams} disabled={!editable || it.kind === "locs" || it.kind === "makes"}
                         onChange={(e) => update(it.key, { teams: e.target.value as Teams })}>
                         {it.kind !== "shots" && <option value="both">Both teams</option>}
                         <option value="us">Tigers only</option>
@@ -378,7 +393,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
                       {g ? <Link href={`/games/${g.id}`} className="hover:text-accent">Existing game{it.kind !== "box" ? "" : g.has_tally ? (it.teams === "both" ? " (box score will be replaced)" : ` (${it.teams === "us" ? "Tigers" : "opponent"} lines will be replaced)`) : ""}</Link>
                         : <span className="text-accent">New game</span>}
                     </td>
-                    <td className="pr-2 text-right font-mono">{it.kind === "locs" ? <span className="font-sans text-xs text-white/60">shot spots</span> : it.kind === "shots" ? <span className="font-sans text-xs text-white/60">shot chart</span> : it.rows.length ? `${t.us}-${t.opp}` : ""}</td>
+                    <td className="pr-2 text-right font-mono">{it.kind === "makes" ? finalScore(it.makes!) : it.kind === "locs" ? <span className="font-sans text-xs text-white/60">shot spots</span> : it.kind === "shots" ? <span className="font-sans text-xs text-white/60">shot chart</span> : it.rows.length ? `${t.us}-${t.opp}` : ""}</td>
                     <td className="pr-2 text-xs">
                       {it.status === "done" ? <span className="text-emerald-300">✓ Imported</span>
                         : it.status === "saving" ? "Saving…" : it.status === "error" ? <span className="text-amber-300">Needs a look</span>

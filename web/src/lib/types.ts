@@ -22,6 +22,8 @@ export type EventExtra = {
   scorer_key?: string; scorer_label?: string;
   /** Jersey number the scoreboard's PLYR panel showed for this basket, and whether that player's points went up by exactly it. */
   board_jersey?: string; board_sure?: boolean;
+  /** Who Hudl says scored, on baskets that came from Hudl's play list. */
+  hudl_jersey?: string; hudl_name?: string;
   /** Jersey number read off the shooter in the film, whether the read is clear enough to fill in by itself, and which version of the reader looked. */
   film_jersey?: string; film_sure?: boolean; film_reader?: number;
   /** The coach took this scorer back, so it isn't filled in again by itself. */

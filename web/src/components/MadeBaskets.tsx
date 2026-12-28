@@ -35,6 +35,8 @@ const PLAY_WORD: Record<Play, (pts: number | null) => string> = {
   fg: (p) => `+${p}`, ft_2of2: () => "2 of 2 FT", ft_1of2: () => "1 of 2 FT", ft_1of1: () => "FT", and_one: () => "and-one",
 };
 
+const SOURCE: Record<ScorerMatch["by"], string> = { tally: "Tiger Tally", both: "Tiger Tally", scoreboard: "Scoreboard", film: "Film", hudl: "Hudl" };
+
 const NO_PLAYS: TallyEventRow[] = [];
 const NO_ROSTER: OppPlayer[] = [];
 const NO_TAGS: TagRow[] = [];
@@ -127,6 +129,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
       bys.has("tally") || bys.has("both") ? "your Tiger Tally" : "",
       bys.has("scoreboard") || bys.has("both") ? "the scoreboard" : "",
       bys.has("film") ? "the film" : "",
+      bys.has("hudl") ? "Hudl" : "",
     ].filter(Boolean).join(" and ");
     setLast({ kind: "tally", id: todo[0].id, ids: todo.map((e) => e.id) });
     setBusy(false);
@@ -518,7 +521,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
       )}
       {tally && !e.confirmed_at && !e.extra?.rejected && (
         <p className={`text-xs ${tally.confident ? "text-emerald-300" : "text-amber-300"}`}>
-          {tally.by === "scoreboard" ? "Scoreboard" : tally.by === "film" ? "Film" : "Tiger Tally"}: {tally.jersey ? `#${tally.jersey}${tally.name ? ` ${tally.name}` : ""}` : "no match"}. {tally.why}
+          {SOURCE[tally.by]}: {tally.jersey ? `#${tally.jersey}${tally.name ? ` ${tally.name}` : ""}` : "no match"}. {tally.why}
         </p>
       )}
       {e.extra?.rejected ? (
@@ -542,7 +545,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
             <select className="input" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
               <option value="">Who scored?</option>
               {fromTally && (
-                <optgroup label={tally?.by === "scoreboard" ? "Scoreboard says" : tally?.by === "film" ? "Film says" : "Tiger Tally says"}>
+                <optgroup label={`${SOURCE[tally?.by ?? "tally"]} says`}>
                   <option value={fromTally.key}>{fromTally.label}</option>
                 </optgroup>
               )}
