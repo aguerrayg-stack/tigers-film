@@ -279,6 +279,72 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
     return make, path
 
 
+# ---------- hoops the model can't see ----------
+# A white net in front of a light floor can hide a rim from the model for most of a game. The hoop
+# and its backboard look the same all night, so one good look at each finds it the rest of the time.
+
+HOOP_TOP = 560  # a hoop is never lower in the picture than this
+HOOP_EVERY = 3  # look for a hidden hoop in every third picture
+HOOP_SAME = 0.65  # in Hanna, the same hoop matched at 0.67 or more and other things at 0.45 or less
+ZOOMS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.35)
+
+
+def _shrink(im: np.ndarray) -> np.ndarray:
+    """The top of the picture in gray at half size, with room at the sides for a hoop that is cut off."""
+    small = cv2.resize(cv2.cvtColor(im[:HOOP_TOP], cv2.COLOR_BGR2GRAY), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+    return cv2.copyMakeBorder(small, 0, 0, 60, 60, cv2.BORDER_REPLICATE)
+
+
+def hoop_look(im: np.ndarray, rim: list[float]) -> dict | None:
+    """What a hoop looks like, cut out around a rim the model did find."""
+    top = _shrink(im)
+    x, y, w = (rim[0] + rim[2]) / 4 + 60, rim[1] / 2, (rim[2] - rim[0]) / 2
+    x0, x1, y0, y1 = (round(v) for v in (x - 2.7 * w, x + 2.7 * w, y - 1.8 * w, y + 1.6 * w))
+    if w < 8 or y0 < 0 or x0 < 0 or x1 > top.shape[1] or y1 > top.shape[0]:
+        return None
+    return {"im": top[y0:y1, x0:x1], "x": x - x0, "y": y - y0, "w": w, "h": (rim[3] - rim[1]) / 2}
+
+
+def match_hoop(top: np.ndarray, hoops: list[dict]) -> list[float] | None:
+    """Where one of these hoops is in a picture from _shrink, as a rim find."""
+    best, found = HOOP_SAME, None
+    for h in hoops:
+        for z in ZOOMS:
+            look = cv2.resize(h["im"], None, fx=z, fy=z)
+            if look.shape[0] > top.shape[0]:
+                continue
+            _, v, _, (px, py) = cv2.minMaxLoc(cv2.matchTemplate(top, look, cv2.TM_CCOEFF_NORMED))
+            if v > best:
+                x, y = 2 * (px + h["x"] * z - 60), 2 * (py + h["y"] * z)
+                best, found = v, [x - h["w"] * z, y, x + h["w"] * z, y + 2 * h["h"] * z, float(v), RIM]
+    return found
+
+
+def learn_hoops(film: Path, times: list[float], most: int = 4) -> list[dict]:
+    """Looks at the hoops in this film: up to `most` that don't resemble each other."""
+    from .shots import Finder  # it uses this module too
+    finder, looks, tops = Finder(threads=4), [], []
+    for t in times:
+        im = next(film_frames(film, max(0.0, t), 0.05), None)
+        if im is None:
+            continue
+        tops.append(_shrink(im))
+        rim = finder.find_rim(im, finder.whole(im))
+        look = hoop_look(im, rim) if rim else None
+        if look:
+            looks.append((rim[4], look, tops[-1]))
+    kept: list[dict] = []
+    for _, look, own in sorted(looks, key=lambda q: -q[0]):
+        if len(kept) == most:
+            break
+        if kept and match_hoop(own, kept):
+            continue
+        # A real hoop is seen again and again; a mistake once or twice
+        if sum(match_hoop(top, [look]) is not None for top in tops) >= max(2, len(tops) // 20):
+            kept.append(look)
+    return kept
+
+
 def _shooter(make: int, path: list, tracks: list[dict], white: bool) -> tuple[int, dict] | None:
     """The last player in that color to hold the ball before the make, and when they let go."""
     held = []
@@ -321,7 +387,8 @@ def _votes(track: dict, at: int, reads: np.ndarray) -> dict[str, float]:
     return {z: round(v, 3) for z, v in out.items() if v > 0.01}
 
 
-def read_basket(models: Models, film: Path, t_event: float, between: list[float] | None = None) -> dict:
+def read_basket(models: Models, film: Path, t_event: float, between: list[float] | None = None,
+                hoops: list[dict] | None = None) -> dict:
     """What the film shows for one basket, for a shooter in white and one in dark. `t_event` is when the
     scoreboard changed; `between` says when the ball can have gone in, if that isn't just before."""
     lo, hi = between or (t_event - MAKE_S[0], t_event - MAKE_S[1])
@@ -330,14 +397,23 @@ def read_basket(models: Models, film: Path, t_event: float, between: list[float]
     finds: dict[int, list] = {}
     people: list[tuple[int, list[dict]]] = []
     crops: list[np.ndarray] = []
+    tops: dict[int, np.ndarray] = {}
     for i, im in enumerate(film_frames(film, start, hi - start + 0.8)):
         near = first - 40 <= i <= last + 2
         if near:
             finds[i] = models.ball_and_rim(im)
+            if hoops and i % HOOP_EVERY == 0:
+                tops[i] = _shrink(im)
         if i % 5 == 0 or (near and i % 5 == 2):
             people.append((i, [e for p in models.players(im) if (e := _describe(im, p, crops))]))
     out: dict = {"reader": READER, "t": t_event, "white": None, "dark": None}
     shot = _ball_path(finds, first, last)
+    if not shot and hoops:
+        seen = {f: rim for f, top in tops.items() if (rim := match_hoop(top, hoops))}
+        for f, rim in seen.items():
+            finds[f] = [b for b in finds[f] if b[5] != RIM] + [rim]
+        out["hoop_matched"] = len(seen)
+        shot = _ball_path(finds, first, last)
     if not shot:
         return out
     make, path = shot
@@ -381,12 +457,15 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
         return
     models = Models(coreml=bool(job.get("coreml")))
+    left = any(not Path(b["out"]).exists() for b in job["baskets"])
+    hoops = learn_hoops(film, [float(b["t"]) - s for b in job["baskets"] for s in (5, 3.5, 2)]) if left else []
+    log(f"learned {len(hoops)} looks at the hoops")
     for b in job["baskets"]:
         out = Path(b["out"])
         if out.exists():
             continue
         t0 = time.time()
-        r = read_basket(models, film, float(b["t"]), b.get("between"))
+        r = read_basket(models, film, float(b["t"]), b.get("between"), hoops)
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)
