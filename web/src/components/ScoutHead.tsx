@@ -16,7 +16,7 @@ export default function ScoutHead({ team, at, links, back, children }: {
       <nav aria-label="Report and players" className="flex max-w-full overflow-x-auto rounded-lg bg-panel p-0.5 text-sm sm:ml-auto">
         {links.report && <Link href={links.report} {...seg(at === "report")}>Report</Link>}
         <Link href={links.all} {...seg(at === "all")}>Everyone</Link>
-        {[...team.players].sort((a, b) => Number(a.jersey) - Number(b.jersey)).map((x) => <Link key={x.jersey} href={links.player(x.jersey)} title={x.name || undefined} {...seg(x === p)}>#{x.jersey}</Link>)}
+        {team.players.filter((x) => x.clips.length).sort((a, b) => Number(a.jersey) - Number(b.jersey)).map((x) => <Link key={x.jersey} href={links.player(x.jersey)} title={x.name || undefined} {...seg(x === p)}>#{x.jersey}</Link>)}
       </nav>
     </div>
   );

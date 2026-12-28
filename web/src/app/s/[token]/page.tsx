@@ -31,7 +31,7 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
   const reports = await loadScoutReports(supabase, teamId, t.name, false);
   const links = { report: reports.players ? `${home}?view=report` : null, all: `${home}?view=all`, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
   const back = { href: home, label: "Back to all players" };
-  const p = t.players.find((x) => x.jersey === player);
+  const p = t.players.find((x) => x.jersey === player && x.clips.length);
 
   if (view === "report" && reports.players) {
     const { data } = await supabase.storage.from(REPORT_BUCKET).createSignedUrl(reports.players.path, 12 * 3600);
@@ -43,7 +43,7 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
     );
   }
   if (p || view === "all") {
-    const list = p?.baskets ?? t.baskets;
+    const list = p?.clips ?? t.clips;
     return (
       <div data-wide className="space-y-3">
         <ScoutHead team={t} at={p ?? "all"} links={links} back={back} />
@@ -67,7 +67,7 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
         </span>
       </div>
       <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-        {t.players.map((x) => <li key={x.jersey}><PlayerCard p={x} href={links.player(x.jersey)} note={habits(x.baskets.map((e) => e.id), tags)} /></li>)}
+        {t.players.map((x) => <li key={x.jersey}><PlayerCard p={x} href={links.player(x.jersey)} note={habits(x.clips.map((e) => e.id), tags)} /></li>)}
       </ul>
     </div>
   );

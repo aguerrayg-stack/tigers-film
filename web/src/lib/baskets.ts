@@ -3,7 +3,13 @@ import type { ClipEvent } from "./types";
 
 export type BasketGame = { opponent: string; game_date: string; season: string; kind: string; location: string | null; film_source: string | null; film_url: string | null; /** Scouting film: who the scouted team played. */ other_team?: string | null };
 export type Basket = ClipEvent & { games: BasketGame };
-export type PlayerBaskets = { jersey: string; name: string; baskets: Basket[]; games: number };
+export type PlayerBaskets = {
+  jersey: string; name: string; /** Every make, free throws too: for the numbers. */ baskets: Basket[]; /** What there is to watch: no free throws. */ clips: Basket[];
+  /** Games those clips come from. */ games: number;
+};
+
+/** Free throws count on the cards, but a clip of one teaches nothing, so they're never played. */
+export const isFreeThrow = (e: { type: string }) => e.type === "ft_made";
 
 /** Every made basket and free throw found on a team's film, oldest film time first. "Not a basket" clips are left out. */
 export async function loadBaskets(supabase: SupabaseClient, teamId: string, jersey?: string): Promise<Basket[]> {
@@ -67,12 +73,13 @@ function byJersey(baskets: Basket[], roster: Map<string, string>): PlayerBaskets
   for (const e of baskets) map.set(e.jersey_read!, [...(map.get(e.jersey_read!) ?? []), e]);
   return [...map].map(([jersey, list]) => {
     list.sort(byGameThenTime);
-    return { jersey, name: roster.get(jersey) ?? nameOn(list), baskets: list, games: new Set(list.map((e) => e.game_id)).size };
-  }).sort((a, b) => b.baskets.length - a.baskets.length || Number(a.jersey) - Number(b.jersey));
+    const clips = list.filter((e) => !isFreeThrow(e));
+    return { jersey, name: roster.get(jersey) ?? nameOn(list), baskets: list, clips, games: new Set(clips.map((e) => e.game_id)).size };
+  }).sort((a, b) => b.clips.length - a.clips.length || b.baskets.length - a.baskets.length || Number(a.jersey) - Number(b.jersey));
 }
 
 export type ScoutedTeam = {
-  name: string; /** Games with film of them, newest first. */ games: string[]; players: PlayerBaskets[]; /** Every basket of theirs with a scorer. */ baskets: Basket[];
+  name: string; /** Games with film of them, newest first. */ games: string[]; players: PlayerBaskets[]; /** What there is to watch of them: baskets with a scorer, no free throws. */ clips: Basket[];
   /** Their baskets nobody has named a scorer for yet, by game. */ toCheck: Map<string, number>;
 };
 
@@ -94,7 +101,7 @@ export function scoutedTeams(baskets: Basket[], season: string, rosters: OppRost
     const toCheck = new Map<string, number>();
     for (const e of theirs) if (!e.confirmed_at || !e.jersey_read) toCheck.set(e.game_id, (toCheck.get(e.game_id) ?? 0) + 1);
     const roster = new Map(rosters.filter((r) => sameTeam(r.opponent_name ?? "", name) && !r.name.startsWith("#")).map((r) => [r.jersey_number, r.name]));
-    return { name, games: [...new Set(theirs.map((e) => e.game_id))], players: byJersey(named, roster), baskets: named, toCheck };
+    return { name, games: [...new Set(theirs.map((e) => e.game_id))], players: byJersey(named, roster), clips: named.filter((e) => !isFreeThrow(e)), toCheck };
   });
 }
 

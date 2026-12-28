@@ -12,10 +12,10 @@ import Watch, { canWatch } from "./Watch";
 
 type Item = { id: string; note: string | null; events: ClipEvent & { games: { opponent: string; game_date: string; film_source: string | null; film_url: string | null } } };
 
-const KINDS = [["all", "All"], ["three", "Threes"], ["two", "Twos"], ["ft", "Free throws"]] as const;
+const KINDS = [["all", "All"], ["three", "Threes"], ["two", "Twos"]] as const;
 type GroupBy = "play" | "game" | "player";
 type Kind = (typeof KINDS)[number][0];
-const kindOf = (e: ClipEvent): Kind => (e.type === "ft_made" ? "ft" : e.points === 3 ? "three" : "two");
+const kindOf = (e: ClipEvent): Kind => (e.points === 3 ? "three" : "two");
 
 /** Plays clips one after another, with the list beside the film, grouped by play type, game or player. */
 export default function PlaylistPlayer({ items, isCoach, filters = false, names = false, tags = {} }: {
@@ -37,7 +37,7 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, names 
   // Each filter counts what the others leave.
   const fits = (it: Item, skip?: "kind" | "tag") => (!game || it.events.game_id === game)
     && (skip === "kind" || kind === "all" || kindOf(it.events) === kind) && (skip === "tag" || fitsTags(tagsOf(it), picked));
-  const heading = (it: Item) => (by === "play" ? mainGroup(tagsOf(it), it.events.type === "ft_made", picked)
+  const heading = (it: Item) => (by === "play" ? mainGroup(tagsOf(it), picked)
     : by === "player" ? it.events.extra?.scorer_label ?? `#${it.events.jersey_read}` : `${it.events.games.opponent}, ${fmtDate(it.events.games.game_date)}`);
   const left = items.filter((it) => fits(it));
   // In group order, and in the order they came inside a group: they play in the order they're listed.
@@ -75,7 +75,6 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, names 
   const title = (it: Item) => (names && by !== "player" ? `${it.events.extra?.scorer_label ?? `#${it.events.jersey_read}`}, ${shot(it).toLowerCase()}` : shot(it));
   const shot = (it: Item) => {
     if (!filters) return it.events.title ?? "Clip";
-    if (it.events.type === "ft_made") return (it.events.points ?? 1) > 1 ? `${it.events.points} free throws` : "Free throw";
     return it.events.points === 3 ? "Three" : it.events.extra?.play === "and_one" ? "And-one" : "Two";
   };
 

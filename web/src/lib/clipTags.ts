@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { labelOn, tagInfo, tagsByEvent, type Tagged, type TagRow } from "./playTags";
 import type { TallyEventRow } from "./tallyMatch";
-import { DEFENSE, groupOf } from "./tagGroups";
+import { DEFENSE, FOULED, groupOf } from "./tagGroups";
 import type { ClipEvent } from "./types";
 
 /** Tag names as they read on the film: "Transition 3", "Drove left". */
@@ -16,7 +16,7 @@ export function countTags(ids: string[], tags: Record<string, string[]>): [strin
 
 /** "Drove right ×3, Cut ×2": how a player scores, leaving out free throws and the defense they saw. */
 export const habits = (ids: string[], tags: Record<string, string[]>) =>
-  countTags(ids, tags).filter(([t]) => groupOf(t) !== DEFENSE && groupOf(t) !== "Free throws").slice(0, 2).map(([t, n]) => `${t} ×${n}`).join(", ");
+  countTags(ids, tags).filter(([t]) => groupOf(t) !== DEFENSE && groupOf(t) !== FOULED).slice(0, 2).map(([t, n]) => `${t} ×${n}`).join(", ");
 
 /**
  * Tag names for clips from several games, by event id. Reads every basket of those games, because

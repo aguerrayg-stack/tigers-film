@@ -22,12 +22,12 @@ export default async function PlayerPlaylist({ params }: PageProps<"/playlists/p
       .eq("games.team_id", team.id).eq("games.season", season).neq("games.kind", "scouting").eq("side", "us").eq("jersey_number", jersey),
   ]);
   const p = playersOf(baskets.filter((e) => e.games.season === season), roster)[0];
-  if (!p) notFound();
-  const tags = await loadClipTags(supabase, p.baskets.map((e) => e.game_id));
+  if (!p?.clips.length) notFound();
+  const tags = await loadClipTags(supabase, p.clips.map((e) => e.game_id));
   return (
     <div data-wide className="space-y-3 pt-4">
       <PlayerHead jersey={p.jersey} name={p.name} season={season} on="film" chart={!!count} />
-      <PlaylistPlayer filters tags={tags} items={p.baskets.map((e) => ({ id: e.id, note: null, events: e }))} isCoach={false} />
+      <PlaylistPlayer filters tags={tags} items={p.clips.map((e) => ({ id: e.id, note: null, events: e }))} isCoach={false} />
     </div>
   );
 }

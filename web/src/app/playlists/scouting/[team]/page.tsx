@@ -22,10 +22,10 @@ export default async function ScoutingPlaylist({ params, searchParams }: PagePro
   // The same season the Playlists page shows.
   const season = currentSeason(baskets.filter((e) => e.games.kind !== "scouting").map((e) => e.games));
   const t = scoutedTeams(baskets, season, await opponentRosters(supabase, team.id, season)).find((x) => x.name === name);
-  const p = t?.players.find((x) => x.jersey === player);
+  const p = t?.players.find((x) => x.jersey === player && x.clips.length);
   if (!t || (player && !p)) notFound();
   const isCoach = role === "coach", report = view === "report" && !p;
-  const list = report ? [] : p?.baskets ?? t.baskets;
+  const list = report ? [] : p?.clips ?? t.clips;
   const [tags, reports] = await Promise.all([loadClipTags(supabase, list.map((e) => e.game_id)), report ? loadScoutReports(supabase, team.id, t.name, isCoach) : {}]);
   const us = team.short_name || team.name;
   return (

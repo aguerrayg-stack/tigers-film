@@ -6,7 +6,9 @@ import { tagInfo, PLAY_TAGS } from "./playTags";
  */
 export const DEFENSE = "Defense";
 export const NO_TYPE = "No play type yet";
-const FREE_THROWS = "Free throws", YOURS = "Your tags";
+/** Free throws. */
+export const FOULED = "Fouled";
+const YOURS = "Your tags";
 /** In the order a clip is filed when it has tags from several groups: how the play started comes first. */
 const GROUPS: { name: string; tags: string[]; /** The coach's own tags that belong here, by name. */ like?: RegExp }[] = [
   { name: "Second chances", tags: ["putback", "second_chance"], like: /put ?back|tip.?in|o.?board|off.* rebound/i },
@@ -19,7 +21,7 @@ const GROUPS: { name: string; tags: string[]; /** The coach's own tags that belo
   { name: "Inside", tags: ["post_up"], like: /post|paint|dunk|lay.?up|floater|hook|jump stop|up and under|up & under/i },
   { name: "Broken plays", tags: ["broken_play"], like: /broken|loose/i },
 ];
-export const GROUP_ORDER = [...GROUPS.map((g) => g.name), YOURS, FREE_THROWS, NO_TYPE];
+export const GROUP_ORDER = [...GROUPS.map((g) => g.name), YOURS, FOULED, NO_TYPE];
 
 const BUILT_IN = new Map<string, string>([
   ...GROUPS.flatMap((g) => g.tags.map((t) => [PLAY_TAGS.find((p) => p.tag === t)!.label, g.name] as const)),
@@ -32,13 +34,12 @@ export function groupOf(label: string): string {
   const known = BUILT_IN.get(label);
   if (known) return known;
   if (/^vs\b|zone|press|\bman\b/i.test(label)) return DEFENSE;
-  if (/^(ft|fts|free throws?)$/i.test(label)) return FREE_THROWS;
+  if (/^(ft|fts|free throws?|fouled)$/i.test(label)) return FOULED;
   return GROUPS.find((g) => g.like?.test(label))?.name ?? YOURS;
 }
 
 /** The one group a clip is filed under, so it's never listed twice. `prefer`: tags being looked for right now. */
-export function mainGroup(tags: string[], freeThrow: boolean, prefer: string[] = []): string {
-  if (freeThrow) return FREE_THROWS;
+export function mainGroup(tags: string[], prefer: string[] = []): string {
   const names = (from: string[]) => from.map(groupOf).filter((g) => g !== DEFENSE);
   const has = new Set(names(tags.filter((t) => prefer.includes(t))));
   if (!has.size) for (const g of names(tags)) has.add(g);

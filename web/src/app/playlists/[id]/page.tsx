@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getSession } from "@/lib/supabase/server";
+import { isFreeThrow } from "@/lib/baskets";
 import { loadClipTags } from "@/lib/clipTags";
 import type { ClipEvent } from "@/lib/types";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
@@ -14,7 +15,7 @@ export default async function PlaylistPage({ params }: PageProps<"/playlists/[id
     .select("id, position, note, events(*, games(opponent, game_date, film_source, film_url))")
     .eq("playlist_id", id).order("position");
   type Row = { id: string; note: string | null; events: ClipEvent & { games: { opponent: string; game_date: string; film_source: string | null; film_url: string | null } } };
-  const rows = (items ?? []) as unknown as Row[];
+  const rows = ((items ?? []) as unknown as Row[]).filter((r) => !isFreeThrow(r.events));
   const tags = await loadClipTags(supabase, rows.map((r) => r.events.game_id));
   return (
     <div data-wide className="space-y-3 pt-4">
