@@ -86,7 +86,7 @@ pipx install ./engine
 tigers-engine setup            # Supabase URL, secret key, Team ID
 tigers-engine install-service  # starts now and at every login
 ```
-Update the engine later with `uv tool install --force --refresh "git+https://github.com/aguerrayg-stack/tigers-film#subdirectory=engine"` and then `tigers-engine install-service` again to restart it.
+Update the engine later with `uv tool install --force --refresh "git+https://github.com/aguerrayg-stack/tigers-film#subdirectory=engine"` and then `tigers-engine install-service` again to restart it. If the internet drops, the engine waits and carries on when it is back (`network.py`).
 The secret key stays in `~/.tigers-film/engine.env` (readable only by you) and is never put in the app. Log: `~/.tigers-film/logs/engine.log`. On Apple Silicon the engine uses the Mac's hardware H.264 encoder.
 
 ## Local development
