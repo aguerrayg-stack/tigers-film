@@ -6,7 +6,7 @@ import { tagInfo, PLAY_TAGS } from "./playTags";
  */
 export const DEFENSE = "Defense";
 export const NO_TYPE = "No play type yet";
-/** Free throws. */
+/** They got to the free throw line. */
 export const FOULED = "Fouled";
 const YOURS = "Your tags";
 /** In the order a clip is filed when it has tags from several groups: how the play started comes first. */

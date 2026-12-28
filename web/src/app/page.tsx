@@ -56,10 +56,10 @@ export default async function Home() {
   const isNext = !!next && !!scout && sameTeam(scout.name, next.opponent);
   const theirs = scout?.players.slice(0, 4) ?? [];
   // A picture from the film for the top of the page.
-  const shots = (isNext ? scout.clips : baskets.filter((e) => e.game_id === latest?.id)).filter((e) => e.clip_status === "ready" && e.clip_path && e.type === "made_fg");
+  const shots = (isNext ? scout.baskets : baskets.filter((e) => e.game_id === latest?.id)).filter((e) => e.clip_status === "ready" && e.clip_path && e.type === "made_fg");
   const still = shots.find(isOurs) ?? shots[0];
   const [tags, picture] = await Promise.all([
-    loadClipTags(supabase, [...players, ...theirs].flatMap((p) => p.clips).map((e) => e.game_id)),
+    loadClipTags(supabase, [...players, ...theirs].flatMap((p) => p.baskets).map((e) => e.game_id)),
     still ? supabase.storage.from("clips").createSignedUrl(still.clip_path!, 60 * 60).then(({ data }) => data?.signedUrl ?? null) : null,
   ]);
   const note = (list: { id: string }[]) => habits(list.map((e) => e.id), tags);
@@ -113,14 +113,14 @@ export default async function Home() {
       {theirs.length > 0 && (
         <section>
           <Head title={`Scouting ${scout!.name}`} href="/playlists?show=scout" more="See all" />
-          <ul className={CARDS}>{theirs.map((p) => <li key={p.jersey}><PlayerCard p={p} href={scoutHref(scout!.name, p.jersey)} note={note(p.clips)} /></li>)}</ul>
+          <ul className={CARDS}>{theirs.map((p) => <li key={p.jersey}><PlayerCard p={p} href={scoutHref(scout!.name, p.jersey)} note={note(p.baskets)} /></li>)}</ul>
         </section>
       )}
 
       {players.length > 0 && (
         <section>
           <Head title="Our players" href="/playlists" more="See all" />
-          <ul className={CARDS}>{players.map((p) => <li key={p.jersey}><PlayerCard p={p} ppg={ppg.get(p.jersey)} note={note(p.clips)} /></li>)}</ul>
+          <ul className={CARDS}>{players.map((p) => <li key={p.jersey}><PlayerCard p={p} ppg={ppg.get(p.jersey)} note={note(p.baskets)} /></li>)}</ul>
         </section>
       )}
 

@@ -19,8 +19,8 @@ import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
 import TagBar from "./TagBar";
 import Watch, { canWatch } from "./Watch";
-import { isFreeThrow } from "@/lib/baskets";
 import { tagLabels } from "@/lib/clipTags";
+import { oncePerFoul, withFoul } from "@/lib/fouls";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
 
@@ -298,7 +298,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
     const supabase = createClient();
     const groups = new Map<string, { label: string; items: ClipEvent[] }>();
     for (const e of events) {
-      if (!e.confirmed_at || !e.extra?.scorer_key || isFreeThrow(e)) continue;
+      if (!e.confirmed_at || !e.extra?.scorer_key) continue;
       const g = groups.get(e.extra.scorer_key) ?? { label: e.extra.scorer_label ?? "Unknown", items: [] };
       g.items.push(e);
       groups.set(e.extra.scorer_key, g);
@@ -400,14 +400,15 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   ];
   const show = (f: Filter) => { setFilter(f); setSel(null); };
 
-  const watchable = shown.filter((e) => canWatch(e) && !isFreeThrow(e));
+  const { clips: once, fouled } = oncePerFoul(shown, (e) => e);
+  const watchable = once.filter(canWatch);
   // Takes the place of the tag buttons, whose keyboard letters would otherwise still be tagging.
   if (watching && watchable.length) {
     const leave = (id: string | null) => { setWatching(false); if (id) setSel(id); };
     return (
       <Watch start={(watchable.find((e) => current && e.t_start_s >= current.t_start_s) ?? watchable.at(-1))?.id} onClose={leave} onEdit={isCoach ? leave : undefined}
         clips={watchable.map((e) => ({
-          event: e, who: (e.confirmed_at && e.extra?.scorer_label) || sideName(e), tags: tagLabels(e, tags.get(e.id) ?? []),
+          event: e, who: (e.confirmed_at && e.extra?.scorer_label) || sideName(e), tags: withFoul(tagLabels(e, tags.get(e.id) ?? []), fouled.has(e.id)),
           detail: [e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "", scoreAfter(e) && `score ${scoreAfter(e)}`].filter(Boolean).join(", "),
         }))} />
     );

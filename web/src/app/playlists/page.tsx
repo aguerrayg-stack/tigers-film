@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { io } from "next/cache";
 import { getSession } from "@/lib/supabase/server";
-import { isFreeThrow, loadBaskets, opponentRosters, playersOf, pointsPerGame, rosterNames, scoutHref, scoutedTeams } from "@/lib/baskets";
+import { loadBaskets, opponentRosters, playersOf, pointsPerGame, rosterNames, scoutHref, scoutedTeams } from "@/lib/baskets";
 import { habits, loadClipTags } from "@/lib/clipTags";
 import { currentSeason } from "@/lib/games";
 import PlayerCard from "@/components/PlayerCard";
@@ -21,7 +21,7 @@ export default async function Playlists({ searchParams }: PageProps<"/playlists"
   if (!team) notFound();
   await io(); // the season depends on today's date
   const [{ data }, baskets] = await Promise.all([
-    supabase.from("playlists").select("id, name, description, playlist_items(events(type))").eq("team_id", team.id).order("created_at", { ascending: false }),
+    supabase.from("playlists").select("id, name, description, playlist_items(count)").eq("team_id", team.id).order("created_at", { ascending: false }),
     loadBaskets(supabase, team.id),
   ]);
   const season = currentSeason(baskets.filter((e) => e.games.kind !== "scouting").map((e) => e.games));
@@ -30,11 +30,11 @@ export default async function Playlists({ searchParams }: PageProps<"/playlists"
   ]);
   const players = playersOf(baskets.filter((e) => e.games.season === season), roster);
   const scouted = scoutedTeams(baskets, season, oppRosters);
-  const all = (data ?? []).map((p) => ({ id: p.id as string, name: p.name as string, description: p.description as string | null, clips: (p.playlist_items as unknown as { events: { type: string } | null }[]).filter((i) => i.events && !isFreeThrow(i.events)).length }));
+  const all = (data ?? []).map((p) => ({ id: p.id as string, name: p.name as string, description: p.description as string | null, clips: (p.playlist_items as unknown as { count: number }[])[0]?.count ?? 0 }));
   const mine = all.filter((p) => !ONE_GAME.test(p.name)), oneGame = all.filter((p) => ONE_GAME.test(p.name));
   const show = want === "scout" || want === "team" ? want : "ours";
   const tabs = [["ours", "Our players", players.length], ["scout", "Scout players", scouted.reduce((n, t) => n + t.players.length, 0)], ["team", "Team playlists", mine.length]] as const;
-  const tags = show === "team" ? {} : await loadClipTags(supabase, (show === "ours" ? players.flatMap((p) => p.clips) : scouted.flatMap((t) => t.clips)).map((e) => e.game_id));
+  const tags = show === "team" ? {} : await loadClipTags(supabase, (show === "ours" ? players.flatMap((p) => p.baskets) : scouted.flatMap((t) => t.baskets)).map((e) => e.game_id));
   const note = (list: { id: string }[]) => habits(list.map((e) => e.id), tags);
 
   return (
@@ -50,7 +50,7 @@ export default async function Playlists({ searchParams }: PageProps<"/playlists"
 
       {show === "ours" && (players.length ? (
         <ul className={CARDS}>
-          {players.map((p) => <li key={p.jersey}><PlayerCard p={p} ppg={ppg.get(p.jersey)} note={note(p.clips)} /></li>)}
+          {players.map((p) => <li key={p.jersey}><PlayerCard p={p} ppg={ppg.get(p.jersey)} note={note(p.baskets)} /></li>)}
         </ul>
       ) : <p className="rounded-2xl bg-panel p-4 muted">No confirmed baskets yet. Confirm who scored on a game&apos;s Film tab and that player shows up here.</p>)}
 
@@ -64,12 +64,12 @@ export default async function Playlists({ searchParams }: PageProps<"/playlists"
               <p className="muted">{t.games.length} game{t.games.length === 1 ? "" : "s"} on film</p>
               <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
                 <Link href={`${href}?view=report`} className="btn-ghost py-1.5">Scouting report</Link>
-                {t.clips.length > 0 && <Link href={href} className="btn py-1.5">Watch the whole team</Link>}
+                {t.baskets.length > 0 && <Link href={href} className="btn py-1.5">Watch the whole team</Link>}
               </span>
             </div>
             {t.players.length > 0 && (
               <ul className={CARDS}>
-                {t.players.map((p) => <li key={p.jersey}><PlayerCard p={p} href={scoutHref(t.name, p.jersey)} note={note(p.clips)} /></li>)}
+                {t.players.map((p) => <li key={p.jersey}><PlayerCard p={p} href={scoutHref(t.name, p.jersey)} note={note(p.baskets)} /></li>)}
               </ul>
             )}
             {[...t.toCheck].map(([id, n]) => (

@@ -246,7 +246,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   );
 }
 
-/** "+2", unless it's a coach clip with no points or the title already says it. */
+/** "+2", unless it's a coach clip with no points, a foul (one clip can stand for two free throws) or the title already says it. */
 function Points({ c }: { c: WatchClip }) {
-  return c.event.points && !c.who.includes("+") ? <span className="text-accent">+{c.event.points}</span> : null;
+  return c.event.points && c.event.type !== "ft_made" && !c.who.includes("+") ? <span className="text-accent">+{c.event.points}</span> : null;
 }
