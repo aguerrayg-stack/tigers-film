@@ -82,19 +82,20 @@ export const scoutHref = (team: string, jersey?: string) => `/playlists/scouting
 export const sameTeam = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
- * Teams with scouting film this season and each of their players' baskets, across every game with
- * film of them. Once we play them, our own film of that game counts too.
+ * Teams we scout this season and each of their players' baskets, across every game with film of them.
+ * That's a team with scouting film, or one we played once the coach has named the scorer on at least half their baskets.
  */
 export function scoutedTeams(baskets: Basket[], season: string, rosters: OppRoster[]): ScoutedTeam[] {
   const inSeason = baskets.filter((e) => e.games.season === season && e.side === "opp").sort(byGameThenTime);
-  const names = new Map(inSeason.filter((e) => e.games.kind === "scouting").map((e) => [e.games.opponent.trim().toLowerCase(), e.games.opponent.trim()]));
-  return [...names.values()].map((name) => {
+  const names = new Map(inSeason.map((e) => [e.games.opponent.trim().toLowerCase(), e.games.opponent.trim()]));
+  return [...names.values()].flatMap((name) => {
     const theirs = inSeason.filter((e) => sameTeam(e.games.opponent, name));
     const named = theirs.filter((e) => e.confirmed_at && e.jersey_read);
+    if (!theirs.some((e) => e.games.kind === "scouting") && named.length * 2 < theirs.length) return [];
     const toCheck = new Map<string, number>();
     for (const e of theirs) if (!e.confirmed_at || !e.jersey_read) toCheck.set(e.game_id, (toCheck.get(e.game_id) ?? 0) + 1);
     const roster = new Map(rosters.filter((r) => sameTeam(r.opponent_name ?? "", name) && !r.name.startsWith("#")).map((r) => [r.jersey_number, r.name]));
-    return { name, games: [...new Set(theirs.map((e) => e.game_id))], players: byJersey(named, roster), baskets: named, toCheck };
+    return [{ name, games: [...new Set(theirs.map((e) => e.game_id))], players: byJersey(named, roster), baskets: named, toCheck }];
   });
 }
 
