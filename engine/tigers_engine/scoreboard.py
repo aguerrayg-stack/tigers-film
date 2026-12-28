@@ -58,6 +58,10 @@ class Layout:
     home_only: bool = False
     # This board draws 7 with the upper left bar lit
     hooked_seven: bool = False
+    # Unlit bars show grey on some boards: a digit with nothing brighter than `dark` is off, and a bar
+    # is lit when it's brighter than `lit` times the digit's brightest one
+    dark: float = 90.0
+    lit: float = 0.5
     fps: float = 2.0
 
     @classmethod
@@ -73,7 +77,7 @@ class Layout:
         return [self.home_tens, self.home_ones, self.away_tens, self.away_ones, self.period, *self.player]
 
 
-# Scoreboards seen so far. All three films put the gym's scoreboard in the same corner.
+# Scoreboards seen so far. Every film puts the gym's scoreboard in the same corner.
 LAYOUTS: dict[str, Layout] = {
     # McAllen High: red/white digits, HOME left, AWAY right.
     "mcallen": Layout(player=((101, 118, 143, 171), (121, 138, 143, 171), (185, 202, 143, 171),
@@ -92,6 +96,11 @@ LAYOUTS: dict[str, Layout] = {
     "weslaco_high": Layout(home_tens=(88, 111, 78, 115), home_ones=(116, 140, 78, 115), away_tens=(301, 325, 78, 115),
                            away_ones=(301, 325, 78, 115), period=(204, 225, 81, 113), home_only=True, hooked_seven=True,
                            clock=((160, 182, 3, 44), (184, 208, 3, 44), (221, 245, 3, 44), (247, 271, 3, 44))),
+    # Brownsville Hanna: a smaller board in the same corner, HANNA left, VISITOR right; unlit bars show grey.
+    "hanna": Layout(home_tens=(29, 52, 128, 167), home_ones=(56, 79, 128, 167),
+                    away_tens=(262, 285, 128, 167), away_ones=(290, 314, 128, 167), period=(157, 174, 155, 182),
+                    dark=150, lit=0.8,
+                    clock=((109, 130, 103, 141), (136, 157, 103, 141), (172, 193, 103, 141), (199, 221, 103, 141))),
 }
 
 
@@ -192,18 +201,19 @@ def segment_levels(img: np.ndarray, layout: Layout) -> np.ndarray:
     return out
 
 
-def read_digit(levels: np.ndarray, hooked_seven: bool = False) -> int | None:
+def read_digit(levels: np.ndarray, layout: Layout | None = None) -> int | None:
     """One digit from its 7 segment levels. None when it can't be read.
 
     The board's LEDs flicker, so the camera sometimes catches a digit half lit; those
     frames come back as None and the cleanup step fills the gaps."""
+    layout = layout or Layout()
     top = float(levels.max())
-    if top < 90:
+    if top < layout.dark:
         return BLANK
     if top < 150:
         return None
-    lit = levels > max(75.0, 0.5 * top)
-    if hooked_seven and (lit == _HOOKED_SEVEN).all():
+    lit = levels > max(75.0, layout.lit * top)
+    if layout.hooked_seven and (lit == _HOOKED_SEVEN).all():
         return 7
     ranked = sorted((int((lit != p).sum()), d) for d, p in _PATTERNS.items())
     if ranked[0][0] == 0:
@@ -270,7 +280,7 @@ def build_timeline(levels: list[np.ndarray], fps: float, layout: Layout | None =
     layout = layout or Layout()
     home, away, per = [], [], []
     for lv in levels:
-        d = [read_digit(lv[k], layout.hooked_seven) for k in range(5)]
+        d = [read_digit(lv[k], layout) for k in range(5)]
         home.append(read_score(d[0], d[1]))
         away.append(None if layout.home_only else read_score(d[2], d[3]))
         per.append(d[4] if d[4] not in (BLANK,) else None)

@@ -160,7 +160,7 @@ def read_led_clock(img: np.ndarray, layout: Layout) -> float | None:
     """Seconds left on a gym's clock: 3:09, or 26.8 in the last minute."""
     only = Layout(home_tens=layout.clock[0], home_ones=layout.clock[1], away_tens=layout.clock[2],
                   away_ones=layout.clock[3], channel="max")
-    d = [read_digit(v, layout.hooked_seven) for v in segment_levels(img, only)[:4]]
+    d = [read_digit(v, layout) for v in segment_levels(img, only)[:4]]
     if None in d:
         return None
     a, b, c, e = (None if x == -2 else x for x in d)  # -2 is a dark digit
