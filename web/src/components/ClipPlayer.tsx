@@ -44,7 +44,7 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   if (event.clip_status === "ready" && url) {
     body = (
       <video ref={video} key={url} src={url} controls playsInline autoPlay={autoPlay} onEnded={onEnded}
-        className={`aspect-video w-full rounded-lg bg-black ${bare ? "lg:max-h-[calc(100dvh-13.75rem)] group-data-[big]:max-h-[calc(100dvh-11.5rem)]" : ""}`} />
+        className={`aspect-video w-full rounded-lg bg-black ${bare ? "lg:max-h-[calc(100dvh-13.75rem-var(--above,0rem))] group-data-[big]:max-h-[calc(100dvh-11.5rem)]" : ""}`} />
     );
   } else if (yt) {
     body = (

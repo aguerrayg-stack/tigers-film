@@ -34,7 +34,7 @@ export function groupOf(label: string): string {
   const known = BUILT_IN.get(label);
   if (known) return known;
   if (/^vs\b|zone|press|\bman\b/i.test(label)) return DEFENSE;
-  if (/^(ft|fts|free throws?|fouled)$/i.test(label)) return FOULED;
+  if (/^(ft|fts|free throws?|fouled|and.?(1|one))$/i.test(label)) return FOULED;
   return GROUPS.find((g) => g.like?.test(label))?.name ?? YOURS;
 }
 

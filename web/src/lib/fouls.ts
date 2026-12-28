@@ -28,4 +28,4 @@ export function oncePerFoul<T>(list: T[], eventOf: (item: T) => ClipEvent): { cl
 }
 
 /** A clip's tags with "Fouled" in place of the coach's own FT tag. */
-export const withFoul = (tags: string[], fouled: boolean) => (fouled ? [FOULED, ...tags.filter((t) => groupOf(t) !== FOULED)] : tags);
+export const withFoul = (tags: string[], fouled: boolean) => (fouled ? [FOULED, ...tags.filter((t) => groupOf(t) !== FOULED || /and/i.test(t))] : tags);
