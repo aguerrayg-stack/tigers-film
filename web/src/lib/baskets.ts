@@ -25,6 +25,31 @@ export async function loadBaskets(supabase: SupabaseClient, teamId: string, jers
 /** Is this one of our players' confirmed baskets? Scouting film is other teams' players, so it never counts. */
 export const isOurs = (e: Basket) => e.side === "us" && !!e.confirmed_at && !!e.jersey_read && e.games.kind !== "scouting";
 
+/** Points and makes in some baskets. An and-one is a two and a free throw. */
+export function makes(list: Basket[]) {
+  const n = { points: 0, twos: 0, threes: 0, fts: 0 };
+  for (const e of list) {
+    const p = e.points ?? 0, andOne = e.extra?.play === "and_one";
+    n.points += p;
+    if (e.type === "ft_made") n.fts += p;
+    else if (p === 3 && !andOne) n.threes++;
+    else { n.twos++; if (andOne) n.fts += Math.max(0, p - 2); }
+  }
+  return n;
+}
+
+/** Our players' points a game from the box scores, by jersey number. */
+export async function pointsPerGame(supabase: SupabaseClient, teamId: string, season: string) {
+  const { data } = await supabase.from("player_game_stats").select("jersey_number, pts, games!inner(team_id, season, kind)")
+    .eq("games.team_id", teamId).eq("games.season", season).neq("games.kind", "scouting").eq("side", "us").eq("is_team_total", false).not("jersey_number", "is", null);
+  const sums = new Map<string, { pts: number; n: number }>();
+  for (const l of data ?? []) {
+    const s = sums.get(l.jersey_number) ?? { pts: 0, n: 0 };
+    sums.set(l.jersey_number, { pts: s.pts + (l.pts ?? 0), n: s.n + 1 });
+  }
+  return new Map([...sums].map(([j, s]) => [j, s.pts / s.n]));
+}
+
 /** Newest game first, then film order. */
 export const byGameThenTime = (a: Basket, b: Basket) =>
   b.games.game_date.localeCompare(a.games.game_date) || a.game_id.localeCompare(b.game_id) || a.t_start_s - b.t_start_s;
@@ -51,7 +76,10 @@ export type ScoutedTeam = {
   /** Their baskets nobody has named a scorer for yet, by game. */ toCheck: Map<string, number>;
 };
 
-const sameTeam = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/** Playlist page of a team we scout, or of one of its players. */
+export const scoutHref = (team: string, jersey?: string) => `/playlists/scouting/${encodeURIComponent(team)}${jersey ? `?player=${encodeURIComponent(jersey)}` : ""}`;
+
+export const sameTeam = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /**
  * Teams with scouting film this season and each of their players' baskets, across every game with
