@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { ClipEvent } from "@/lib/types";
 import { fitsTags, pickedLabel, tagGroups } from "@/lib/tagGroups";
+import { useClipLinks } from "./ClipLinks";
 import TagPicker from "./TagPicker";
 import Draw, { type Mark } from "./Draw";
 
@@ -26,7 +27,9 @@ export default function Watch({ clips, start, onClose, onEdit }: {
 }) {
   const box = useRef<HTMLDivElement>(null);
   const videos = useRef(new Map<string, HTMLVideoElement>());
-  const [urls, setUrls] = useState<Map<string, string> | null>(null);
+  const links = useClipLinks();
+  const [asked, setUrls] = useState<Map<string, string> | null>(null);
+  const urls = useMemo(() => (links ? new Map(Object.entries(links)) : asked), [links, asked]);
   const [err, setErr] = useState<string | null>(null);
   const [id, setId] = useState<string | null>(start && clips.some((c) => c.event.id === start) ? start : clips[0]?.event.id ?? null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -52,6 +55,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   // Links for every clip at once, so the next one is ready before this one ends.
   const paths = [...new Set(clips.map((c) => c.event.clip_path!))].join("\n");
   useEffect(() => {
+    if (links) return;
     let gone = false;
     createClient().storage.from("clips").createSignedUrls(paths.split("\n"), 4 * 60 * 60).then(({ data, error }) => {
       if (gone) return;
@@ -59,7 +63,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
       setUrls(new Map((data ?? []).flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl]] : []))));
     });
     return () => { gone = true; };
-  }, [paths]);
+  }, [links, paths]);
 
   // Take over the screen. Safari on iPhone can't, so there it covers the page instead.
   const close = useRef(() => {});

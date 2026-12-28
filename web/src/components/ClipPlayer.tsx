@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
 import type { ClipEvent } from "@/lib/types";
+import { useClipLinks } from "./ClipLinks";
 
 export type FilmInfo = { film_source: string | null; film_url: string | null };
 
@@ -16,21 +17,23 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   event: ClipEvent | null; film: FilmInfo | null; onEnded?: () => void; autoPlay?: boolean;
   /** Film only, because the page shows who scored and when somewhere else. The big view does show them, under the film. */ bare?: boolean;
 }) {
-  const [url, setUrl] = useState<string | null>(null);
+  const links = useClipLinks();
+  const [asked, setUrl] = useState<string | null>(null);
+  const url = links ? links[event?.clip_path ?? ""] ?? null : asked;
   const [err, setErr] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     let cancelled = false;
-    if (!event?.clip_path || event.clip_status !== "ready") return;
+    if (links || !event?.clip_path || event.clip_status !== "ready") return;
     createClient().storage.from("clips").createSignedUrl(event.clip_path, 60 * 60).then(({ data, error }) => {
       if (cancelled) return;
       setUrl(data?.signedUrl ?? null);
       setErr(error ? error.message : null);
     });
     return () => { cancelled = true; setUrl(null); setErr(null); };
-  }, [event?.clip_path, event?.clip_status]);
+  }, [links, event?.clip_path, event?.clip_status]);
 
   useEffect(() => { if (video.current) video.current.playbackRate = slow ? 0.5 : 1; }, [slow, url]);
 

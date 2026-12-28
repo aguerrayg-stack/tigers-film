@@ -8,7 +8,7 @@ import { REPORT_BUCKET, reportKind, type ReportKind, type ScoutReports } from "@
 const LABEL: Record<ReportKind, string> = { coaches: "Full report", players: "Players' page" };
 
 /** A scouted team's report, readable on the page. A coach adds or replaces the PDFs here. */
-export default function ScoutReport({ folder, reports, isCoach }: { folder: string; reports: ScoutReports; isCoach: boolean }) {
+export default function ScoutReport({ folder, reports, isCoach, url }: { folder: string; reports: ScoutReports; isCoach: boolean; /** Ready link to the only report, on a page without a sign-in. */ url?: string }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [pick, setPick] = useState<ReportKind>("coaches");
@@ -52,10 +52,10 @@ export default function ScoutReport({ folder, reports, isCoach }: { folder: stri
             {cur && <button type="button" className="btn-ghost" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Adding…" : "Replace"}</button>}
           </>
         )}
-        {cur && <OpenPdf path={cur.path} />}
+        {cur && (url ? <PrintLink url={url} /> : <OpenPdf path={cur.path} />)}
       </div>
       {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}
-      {cur ? <Pages key={cur.path} path={cur.path} /> : (
+      {cur ? <Pages key={cur.path} path={cur.path} url={url} /> : (
         <div className="rounded-2xl bg-panel px-5 py-10 text-center">
           <p className="font-semibold">No scouting report yet</p>
           {isCoach && (
@@ -71,6 +71,8 @@ export default function ScoutReport({ folder, reports, isCoach }: { folder: stri
 }
 
 /** The PDF by itself in a new tab, for printing. */
+const PrintLink = ({ url }: { url: string }) => <a href={url} target="_blank" rel="noreferrer" className="btn">Open to print</a>;
+
 function OpenPdf({ path }: { path: string }) {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -78,19 +80,28 @@ function OpenPdf({ path }: { path: string }) {
     createClient().storage.from(REPORT_BUCKET).createSignedUrl(path, 4 * 60 * 60).then(({ data }) => { if (!gone) setUrl(data?.signedUrl ?? null); });
     return () => { gone = true; };
   }, [path]);
-  return url ? <a href={url} target="_blank" rel="noreferrer" className="btn">Open to print</a> : null;
+  return url ? <PrintLink url={url} /> : null;
+}
+
+async function readPdf(path: string, url?: string) {
+  if (url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.statusText);
+    return res.blob();
+  }
+  const { data, error } = await createClient().storage.from(REPORT_BUCKET).download(path);
+  if (error) throw error;
+  return data;
 }
 
 /** Every page of the PDF drawn on the screen, because phones don't show a PDF inside a page. */
-function Pages({ path }: { path: string }) {
+function Pages({ path, url }: { path: string; url?: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   useEffect(() => {
     let gone = false, stop = () => {};
     (async () => {
-      const { data, error } = await createClient().storage.from(REPORT_BUCKET).download(path);
-      if (error) throw error;
-      const bytes = new Uint8Array(await data.arrayBuffer());
+      const bytes = new Uint8Array(await (await readPdf(path, url)).arrayBuffer());
       const pdfjs = await import("pdfjs-dist");
       pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
       if (gone) return;
@@ -114,7 +125,7 @@ function Pages({ path }: { path: string }) {
     })().catch(() => { if (!gone) setState("error"); });
     const el = box.current;
     return () => { gone = true; stop(); el?.replaceChildren(); };
-  }, [path]);
+  }, [path, url]);
   return (
     <>
       {state === "loading" && <p className="muted">Loading the report…</p>}

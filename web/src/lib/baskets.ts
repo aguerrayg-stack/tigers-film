@@ -98,7 +98,7 @@ export function scoutedTeams(baskets: Basket[], season: string, rosters: OppRost
   });
 }
 
-type OppRoster = { jersey_number: string; name: string; opponent_name: string | null };
+export type OppRoster = { jersey_number: string; name: string; opponent_name: string | null };
 
 /** Other teams' rosters for a season. A player saved with no name is called by the number, like "#5". */
 export async function opponentRosters(supabase: SupabaseClient, teamId: string, season: string): Promise<OppRoster[]> {
