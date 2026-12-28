@@ -59,10 +59,13 @@ export default async function Playlists({ searchParams }: PageProps<"/playlists"
         const href = scoutHref(t.name);
         return (
           <section key={t.name}>
-            <div className="mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <div className="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
               <h2 className="text-lg font-bold">{t.name}</h2>
               <p className="muted">{t.games.length} game{t.games.length === 1 ? "" : "s"} on film</p>
-              {t.baskets.length > 0 && <Link href={href} className="text-sm font-semibold text-accent hover:underline sm:ml-auto">Watch the whole team, {t.baskets.length} clips</Link>}
+              <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
+                <Link href={`${href}?view=report`} className="btn-ghost py-1.5">Scouting report</Link>
+                {t.baskets.length > 0 && <Link href={href} className="btn py-1.5">Watch the whole team</Link>}
+              </span>
             </div>
             {t.players.length > 0 && (
               <ul className={CARDS}>
