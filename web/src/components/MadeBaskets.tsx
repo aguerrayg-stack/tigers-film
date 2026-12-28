@@ -415,18 +415,19 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   return (
     <section className="space-y-2" aria-label="Made baskets">
       {jobNote}
-      <WatchAndTag side film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
-        position="" onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
-        below={<>
-          <BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />
-          <div className="flex flex-wrap items-center gap-2 group-data-[big]:hidden">
+      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
+        position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
+        strip={<BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />}
+        below={
+          <div className="flex flex-wrap items-center gap-2">
             {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching(true)}>Watch full screen</button>}
             {!scouting && confirmed > 0 && <Link className="btn-ghost hidden lg:inline-flex" href="/playlists">Player playlists</Link>}
             {scouting && isCoach && <button className="btn-ghost hidden lg:inline-flex" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>}
             {undoButton}
             {message}
           </div>
-        </>}>
+        }
+        top={<>
         {switcher}
         <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which baskets">
           {filters.map(([f, label]) => (
@@ -436,11 +437,14 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
             </button>
           ))}
         </div>
+        </>}>
         {current ? (
-          <div className="space-y-3 rounded-xl bg-panel p-3.5">
+          <div className="flex flex-col gap-3 rounded-xl bg-panel p-3.5 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
+<div className="space-y-3 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
             <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick} position={`Basket ${at + 1} of ${shown.length}`}
               sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
               tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)} />
+            </div>
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
             )}
