@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { REPORT_BUCKET, reportKind, type ReportKind, type ScoutReports } from "@/lib/scoutReports";
+import { REPORT_BUCKET, reportKind, showsFull, type ReportKind, type ScoutReports } from "@/lib/scoutReports";
 
 const LABEL: Record<ReportKind, string> = { coaches: "Full report", players: "Players' page" };
 
@@ -14,9 +14,31 @@ export default function ScoutReport({ folder, reports, isCoach, url }: { folder:
   const [pick, setPick] = useState<ReportKind>("coaches");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const have = (["coaches", "players"] as const).filter((k) => reports[k]);
+  // A copy of the full report isn't a second one to read.
+  const full = !!reports.coaches && showsFull(reports);
+  const have = (["coaches", "players"] as const).filter((k) => reports[k] && !(full && k === "players"));
   const kind = reports[pick] ? pick : have[0];
   const cur = kind && reports[kind];
+  /** Is the report on the screen the one players get? */
+  const seen = full || kind === "players";
+
+  const newCopy = () => `${folder}/players-full-${Date.now()}.pdf`;
+
+  async function show() {
+    setBusy(true); setMsg(null);
+    const { error } = await createClient().storage.from(REPORT_BUCKET).copy(reports.coaches!.path, newCopy());
+    setBusy(false);
+    if (error) return setMsg(`Couldn't show it to players: ${error.message}`);
+    router.refresh();
+  }
+
+  async function hide() {
+    setBusy(true); setMsg(null);
+    const { data, error } = await createClient().storage.from(REPORT_BUCKET).remove([reports.players!.path]);
+    setBusy(false);
+    if (error || !data?.length) return setMsg(`Players can still see it: ${error?.message ?? "the copy wasn't removed"}`);
+    router.refresh();
+  }
 
   async function add(files: File[]) {
     if (files.some((f) => f.type !== "application/pdf" && !/\.pdf$/i.test(f.name))) return setMsg("Reports have to be PDF files.");
@@ -30,6 +52,12 @@ export default function ScoutReport({ folder, reports, isCoach, url }: { folder:
       // The new one is in, so the one it replaces can go.
       const old = reports[kinds[i]];
       if (old) await store.remove([old.path]);
+      // Players who see the full report get the new one too, unless this upload has a page of their own.
+      if (kinds[i] === "coaches" && full && !kinds.includes("players")) {
+        const { error: e } = await store.upload(newCopy(), f, { contentType: "application/pdf" });
+        if (e) { setMsg(`Players still see the old report: ${e.message}`); break; }
+        await store.remove([reports.players!.path]);
+      }
     }
     setBusy(false);
     router.refresh();
@@ -54,10 +82,13 @@ export default function ScoutReport({ folder, reports, isCoach, url }: { folder:
         )}
         {cur && (url ? <PrintLink url={url} /> : <OpenPdf path={cur.path} />)}
       </div>
-      {isCoach && reports.coaches && !reports.players && (
+      {isCoach && cur && (seen || !reports.players) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-panel px-4 py-3">
-          <p className="min-w-0 flex-1 basis-64 text-sm"><b>Players can&apos;t see this one.</b> <span className="text-white/65">It has the coaches&apos; plan in it. To put a report on the players&apos; link, add the PDF with &quot;Players&quot; in its file name.</span></p>
-          <button type="button" className="btn" disabled={busy} onClick={() => input.current?.click()}>{busy ? "Adding…" : "Add players' page"}</button>
+          <p className="min-w-0 flex-1 basis-64 text-sm">
+            <b>{seen ? "Players can see this report." : "Players can't see this report."}</b>{" "}
+            <span className="text-white/65">{seen ? `It's on their link${full ? ", game plan and all" : ""}.` : "Show them all of it, or add a PDF with \"Players\" in its file name to show that one instead."}</span>
+          </p>
+          <button type="button" className={seen ? "btn-ghost" : "btn"} disabled={busy} onClick={seen ? hide : show}>{busy ? "One moment…" : seen ? "Hide from players" : "Show to players"}</button>
         </div>
       )}
       {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}

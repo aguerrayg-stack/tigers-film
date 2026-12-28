@@ -4,7 +4,7 @@ import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { codeOf, newShareToken } from "@/lib/shareCode";
 
-/** Coach: a link that opens this team's clips and the players' page of the report without signing in. */
+/** Coach: a link that opens this team's clips and the report shown to players without signing in. */
 export default function ShareScout({ teamId, opponent, season }: { teamId: string; opponent: string; season: string }) {
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState<{ id: string; token: string } | null>(null);
@@ -55,7 +55,7 @@ export default function ShareScout({ teamId, opponent, season }: { teamId: strin
       {open && (
         <div className="order-last basis-full rounded-2xl bg-panel p-4">
           <p className="font-semibold">Players&apos; link</p>
-          <p className="mt-0.5 muted">Anyone with this link can watch {opponent}&apos;s clips and read the players&apos; page, with no login. The full report and everything else stay private.</p>
+          <p className="mt-0.5 muted">Anyone with this link can watch {opponent}&apos;s clips and read the report you show to players, with no login. Everything else stays private.</p>
           {link ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <input readOnly value={url} aria-label="Players' link" className="input min-w-0 flex-1 basis-64" onFocus={(e) => e.target.select()} />
