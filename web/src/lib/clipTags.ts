@@ -18,13 +18,18 @@ export function countTags(ids: string[], tags: Record<string, string[]>): [strin
 export const habits = (ids: string[], tags: Record<string, string[]>) =>
   countTags(ids, tags).filter(([t]) => groupOf(t) !== DEFENSE && groupOf(t) !== FOULED).slice(0, 2).map(([t, n]) => `${t} ×${n}`).join(", ");
 
+/** Tag names for clips from several games, by event id. */
+export async function loadClipTags(supabase: SupabaseClient, gameIds: string[]) {
+  return (await loadTags(supabase, gameIds)).labels;
+}
+
 /**
- * Tag names for clips from several games, by event id. Reads every basket of those games, because
+ * Tag names by event id, and which tags come from the Tally. Reads every basket of those games, because
  * the Tally's own tags are found by following the running score.
  */
-export async function loadClipTags(supabase: SupabaseClient, gameIds: string[]): Promise<Record<string, string[]>> {
+export async function loadTags(supabase: SupabaseClient, gameIds: string[]): Promise<{ labels: Record<string, string[]>; tally: TagRow[] }> {
   const ids = [...new Set(gameIds)];
-  if (!ids.length) return {};
+  if (!ids.length) return { labels: {}, tally: [] };
   // Supabase returns at most 1,000 rows a request: read page by page. A table that isn't there yet reads as empty.
   async function all<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>) {
     const out: T[] = [];
@@ -41,12 +46,16 @@ export async function loadClipTags(supabase: SupabaseClient, gameIds: string[]):
       .select("game_id, source_id, seq, tapped_at, side, jersey, player_name, type, period, x, y, clock_s, extra").in("game_id", ids).order("game_id").order("seq").order("source_id").range(a, b)),
     all<TagRow>((a, b) => supabase.from("event_tags").select("event_id, tag, value, source, events!inner(game_id)").in("events.game_id", ids).order("event_id").order("tag").range(a, b)),
   ]);
-  const out: Record<string, string[]> = {};
+  const labels: Record<string, string[]> = {}, tally: TagRow[] = [];
   for (const id of ids) {
     const mine = events.filter((e) => e.game_id === id);
     const has = new Set(mine.map((e) => e.id));
     const tags = tagsByEvent(mine, plays.filter((p) => p.game_id === id), rows.filter((r) => has.has(r.event_id)));
-    for (const e of mine) { const t = tagLabels(e, tags.get(e.id) ?? []); if (t.length) out[e.id] = t; }
+    for (const e of mine) {
+      const on = tags.get(e.id) ?? [], t = tagLabels(e, on);
+      if (t.length) labels[e.id] = t;
+      for (const x of on) if (x.by === "tally") tally.push({ event_id: e.id, tag: x.tag, value: "yes", source: "tally" });
+    }
   }
-  return out;
+  return { labels, tally };
 }
