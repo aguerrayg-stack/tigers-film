@@ -102,7 +102,10 @@ export const EXCLUSIVE: Partial<Record<PlayTag, PlayTag>> = {
   blob: "slob", slob: "blob", vs_zone: "vs_man", finish_left: "finish_right", finish_right: "finish_left",
 };
 
-/** A row of event_tags. value 'no' means the coach took off a tag the Tally suggested. */
+/**
+ * A row of event_tags. value 'no' means the coach took off a tag the Tally suggested. Source 'tally' is a copy of the
+ * Tally's own tags, kept for the players' link, which can't read the play-by-play.
+ */
 export type TagRow = { event_id: string; tag: string; value: string | null; source: string };
 /** A tag on a basket and who says so. */
 export type Tagged = { tag: PlayTag; by: "coach" | "tally" };
@@ -188,9 +191,10 @@ export function tagsByEvent(events: ClipEvent[], plays: TallyEventRow[], rows: T
   for (const e of events) {
     if (!isBasket(e) && !isMiss(e)) continue;
     const mine = rows.filter((r) => r.event_id === e.id);
-    const said = new Map(mine.map((r) => [r.tag, r.value !== "no"]));
+    const said = new Map(mine.filter((r) => r.source !== "tally").map((r) => [r.tag, r.value !== "no"]));
     const id = tallyId.get(e.id);
-    const auto = id ? tagsFromTally(id, plays) : [];
+    // The play-by-play is always newer than the copy.
+    const auto: string[] = plays.length ? (id ? tagsFromTally(id, plays) : []) : mine.filter((r) => r.source === "tally").map((r) => r.tag);
     const tags: Tagged[] = [];
     for (const tag of [...BUILT_IN.keys(), ...customTags(mine.map((r) => r.tag))]) {
       if (said.get(tag)) tags.push({ tag, by: "coach" });

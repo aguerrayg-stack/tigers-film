@@ -2,10 +2,13 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import type { TagRow } from "@/lib/playTags";
 import { codeOf, newShareToken } from "@/lib/shareCode";
 
 /** Coach: a link that opens this team's clips and the report shown to players without signing in. */
-export default function ShareScout({ teamId, opponent, season }: { teamId: string; opponent: string; season: string }) {
+export default function ShareScout({ teamId, opponent, season, tallyTags, eventIds }: {
+  teamId: string; opponent: string; season: string; /** The Tally's own tags on this team's baskets, and all of those baskets. */ tallyTags: TagRow[]; eventIds: string[];
+}) {
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState<{ id: string; token: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -14,24 +17,39 @@ export default function ShareScout({ teamId, opponent, season }: { teamId: strin
   const fail = (e: { message: string; code?: string }) =>
     setMsg(/share_links|schema cache/.test(e.message) ? "Sharing needs a one-time database step first: run the share links file in Supabase." : e.message);
 
+  /** The link can't read the Tally, so leave it a fresh copy of the Tally's tags. */
+  async function copyTallyTags() {
+    const supabase = createClient();
+    for (let i = 0; i < eventIds.length; i += 100) { // ids go in the address, which has a length limit
+      const { error } = await supabase.from("event_tags").delete().eq("source", "tally").in("event_id", eventIds.slice(i, i + 100));
+      if (error) return error;
+    }
+    return tallyTags.length ? (await supabase.from("event_tags").insert(tallyTags)).error : null;
+  }
+  const tagsFailed = (e: { message: string }) => setMsg(`The link works, but the Tiger Tally's play types may be missing from it: ${e.message}`);
+
   async function show() {
     setOpen(!open); setMsg(null);
     if (open || link) return;
     setBusy(true);
     const { data, error } = await createClient().from("share_links").select("id, token").eq("team_id", teamId).eq("opponent", opponent).eq("season", season)
       .is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const tagError = data && !error ? await copyTallyTags() : null;
     setBusy(false);
     if (error) return fail(error);
     setLink(data);
+    if (tagError) tagsFailed(tagError);
   }
 
   async function make() {
     setBusy(true); setMsg(null);
     const token = newShareToken();
     const { data, error } = await createClient().from("share_links").insert({ team_id: teamId, opponent, season, token }).select("id, token").single();
+    const tagError = error ? null : await copyTallyTags();
     setBusy(false);
     if (error) return fail(error);
     setLink(data);
+    if (tagError) tagsFailed(tagError);
   }
 
   async function turnOff() {
