@@ -20,6 +20,7 @@ from supabase import Client, create_client
 from . import __version__, graphic
 from .config import Config
 from .misses import FINDER, Make, clock_text, find_shots, read_pieces, sort_shots
+from .network import dropped, wait_when_offline
 from .picks import READER, pick_number, white_side
 from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
 from .video import VIDEO_EXT, cut_clip, probe, thumbnail
@@ -39,7 +40,7 @@ def now() -> str:
 class Engine:
     def __init__(self, cfg: Config, db: Client | None = None):
         self.cfg = cfg
-        self.db = db or create_client(cfg.supabase_url, cfg.secret_key)
+        self.db = db or wait_when_offline(create_client(cfg.supabase_url, cfg.secret_key))
         cfg.inbox.mkdir(parents=True, exist_ok=True)
         cfg.work.mkdir(parents=True, exist_ok=True)
 
@@ -146,10 +147,11 @@ class Engine:
                 {"status": "done", "progress": 1, "message": msg, "finished_at": now()}).eq("id", job["id"]).execute()
         except Exception as e:  # noqa: BLE001
             log.exception("Job %s failed", job["id"])
+            why = "The internet dropped while saving. Start this again." if dropped(e) else str(e)
             self.db.table("engine_jobs").update(
-                {"status": "error", "message": str(e)[:500], "finished_at": now()}).eq("id", job["id"]).execute()
+                {"status": "error", "message": why[:500], "finished_at": now()}).eq("id", job["id"]).execute()
             if job.get("game_id") and job["kind"] not in SLOW:  # its clips are fine
-                self.db.table("games").update({"film_status": "error", "film_message": str(e)[:300]}).eq("id", job["game_id"]).execute()
+                self.db.table("games").update({"film_status": "error", "film_message": why[:300]}).eq("id", job["game_id"]).execute()
         finally:
             if awake:
                 awake.terminate()
@@ -526,6 +528,11 @@ class Engine:
                 self.tick()
             except Exception:  # noqa: BLE001 - network blips shouldn't kill the service
                 log.exception("Loop error; retrying")
+                # A job cut off by that error would otherwise show as running forever
+                try:
+                    self.resume_interrupted()
+                except Exception:  # noqa: BLE001
+                    log.exception("Could not re-queue interrupted jobs")
             time.sleep(self.cfg.poll_seconds)
 
 
