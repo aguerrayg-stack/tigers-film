@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CUSTOM_MAX, labelOn, PLAY_TAGS, TAG_ROWS, tagInfo, tagNamed, type PlayTag, type Tagged } from "@/lib/playTags";
+import { buttonFor, CUSTOM_MAX, labelOn, PLAY_TAGS, TAG_ROWS, tagInfo, tagNamed, type PlayTag, type Tagged } from "@/lib/playTags";
 import type { ClipEvent } from "@/lib/types";
 
 const YOURS_SHOWN = 6;
@@ -10,10 +10,11 @@ const YOURS_SHOWN = 6;
 export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext }: {
   event: ClipEvent; tags: Tagged[]; /** Tags this staff made up. */ custom: PlayTag[]; isCoach: boolean; onToggle: (tag: PlayTag) => void; onNext?: () => void;
 }) {
-  const by = new Map(tags.map((t) => [t.tag, t.by]));
+  const by = new Map<PlayTag, Tagged["by"]>();
+  for (const t of tags) if (by.get(buttonFor(t.tag)) !== "coach") by.set(buttonFor(t.tag), t.by);
   const [name, setName] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.points || event.points == null || t.points.includes(event.points));
+  const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.old);
 
   useEffect(() => {
     if (!isCoach) return;
@@ -46,7 +47,7 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
   if (!isCoach) return tags.length ? <TagChips tags={tags} /> : null;
   return (
     <div className="space-y-2 group-data-[side]:lg:space-y-1.5">
-      <p className="hidden text-xs text-white/55 group-data-[big]:block">Tap every tag that fits. A clip can have several.</p>
+      <p className="hidden text-xs text-white/55 group-data-[big]:max-lg:block">Tap every tag that fits. A clip can have several.</p>
       {TAG_ROWS.map((row) => (
         <div key={row} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${row} tags`}>
           <span className="w-full text-xs text-white/50 sm:w-14 group-data-[big]:w-full group-data-[side]:w-full">{row}</span>

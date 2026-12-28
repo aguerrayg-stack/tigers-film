@@ -3,10 +3,13 @@ import type { ClipEvent } from "./types";
 
 /** How a basket happened. A basket can have several (a transition three off a turnover). */
 type BuiltInTag =
-  | "transition" | "off_turnover" | "putback" | "second_chance" | "blob" | "slob"
-  | "catch_shoot" | "isolation" | "pick_roll" | "post_up" | "cut" | "off_screen" | "broken_play"
-  | "drive_left" | "drive_right" | "crossover" | "spin"
-  | "pick_pop" | "handoff" | "drive_kick" | "pull_up" | "finish_left" | "finish_right" | "vs_man" | "vs_zone" | "vs_press";
+  | "transition" | "off_turnover" | "second_chance" | "set" | "blob" | "slob" | "press_break"
+  | "catch_shoot" | "ball_screen" | "cut" | "post_up"
+  | "drive_left" | "drive_right" | "finish_left" | "finish_right" | "pull_up"
+  | "vs_zone" | "vs_press"
+  // No longer buttons, but saved on older clips.
+  | "putback" | "pick_roll" | "pick_pop" | "handoff" | "drive_kick" | "off_screen"
+  | "isolation" | "broken_play" | "crossover" | "spin" | "vs_man";
 /** A tag the coach made up. Its name is stored in the tag itself, so it needs no table of its own. */
 type CustomTag = `custom:${string}`;
 export type PlayTag = BuiltInTag | CustomTag;
@@ -15,36 +18,48 @@ export type PlayTag = BuiltInTag | CustomTag;
 export const TAG_ROWS = ["Started", "Action", "Move", "Defense", "Yours"] as const;
 type TagInfo = {
   tag: PlayTag; row: (typeof TAG_ROWS)[number]; label: string; short: string; key: string;
-  /** Only offered on these point values. */ points?: number[]; /** Hover text for an abbreviation. */ hint?: string;
+  /** Hover text for an abbreviation. */ hint?: string;
+  /** No longer a button. Clips saved with it keep it, and it lights the button it was merged `into`, if any. */
+  old?: { into?: PlayTag };
 };
 export const PLAY_TAGS: TagInfo[] = [
   { tag: "transition", row: "Started", label: "Transition", short: "Trans", key: "t" },
   { tag: "off_turnover", row: "Started", label: "Pts off TO", short: "Off TO", key: "o", hint: "Points off a turnover" },
-  { tag: "putback", row: "Started", label: "Putback", short: "Putback", key: "p" },
-  { tag: "second_chance", row: "Started", label: "2nd chance", short: "2nd ch", key: "s" },
+  { tag: "second_chance", row: "Started", label: "2nd chance", short: "2nd ch", key: "s", hint: "Putbacks too" },
+  { tag: "set", row: "Started", label: "Set", short: "Set", key: "e", hint: "A called set play" },
   { tag: "blob", row: "Started", label: "BLOB", short: "BLOB", key: "d", hint: "Baseline out of bounds" },
   { tag: "slob", row: "Started", label: "SLOB", short: "SLOB", key: "f", hint: "Sideline out of bounds" },
-  { tag: "catch_shoot", row: "Action", label: "Catch & shoot 3", short: "C&S 3", key: "c", points: [3] },
-  { tag: "isolation", row: "Action", label: "Isolation", short: "Iso", key: "i" },
-  { tag: "pick_roll", row: "Action", label: "Pick & roll", short: "P&R", key: "k" },
-  { tag: "pick_pop", row: "Action", label: "Pick & pop", short: "P&P", key: "y" },
-  { tag: "handoff", row: "Action", label: "Handoff", short: "DHO", key: "h", hint: "Dribble handoff" },
-  { tag: "drive_kick", row: "Action", label: "Drive & kick", short: "Kick", key: "a" },
+  { tag: "press_break", row: "Started", label: "Press break", short: "Press brk", key: "b" },
+  { tag: "catch_shoot", row: "Action", label: "Catch & shoot", short: "C&S", key: "c", hint: "Drive & kick too" },
+  { tag: "ball_screen", row: "Action", label: "Ball screen", short: "Ball scr", key: "k", hint: "Pick & roll, pick & pop, handoff" },
+  { tag: "cut", row: "Action", label: "Cut", short: "Cut", key: "g", hint: "Off a screen too" },
   { tag: "post_up", row: "Action", label: "Post-up", short: "Post", key: "u" },
-  { tag: "cut", row: "Action", label: "Cut", short: "Cut", key: "g" },
-  { tag: "off_screen", row: "Action", label: "Off screen", short: "Screen", key: "e" },
-  { tag: "broken_play", row: "Action", label: "Broken play", short: "Broken", key: "b" },
   { tag: "drive_left", row: "Move", label: "Drove left", short: "Left", key: "l" },
   { tag: "drive_right", row: "Move", label: "Drove right", short: "Right", key: "r" },
-  { tag: "crossover", row: "Move", label: "Crossover", short: "Cross", key: "x" },
-  { tag: "spin", row: "Move", label: "Spin", short: "Spin", key: "q" },
-  { tag: "pull_up", row: "Move", label: "Pull-up jumper", short: "Pull-up", key: "j" },
   { tag: "finish_left", row: "Move", label: "Finished left", short: "Fin. left", key: "1" },
   { tag: "finish_right", row: "Move", label: "Finished right", short: "Fin. right", key: "2" },
-  { tag: "vs_man", row: "Defense", label: "Vs man", short: "Man", key: "m" },
+  { tag: "pull_up", row: "Move", label: "Pull-up jumper", short: "Pull-up", key: "j" },
+  { tag: "custom:Floater", row: "Move", label: "Floater", short: "Floater", key: "a" }, // began as a tag the coach made up
   { tag: "vs_zone", row: "Defense", label: "Vs zone", short: "Zone", key: "z" },
   { tag: "vs_press", row: "Defense", label: "Vs press", short: "Press", key: "v" },
+
+  { tag: "putback", row: "Started", label: "Putback", short: "Putback", key: "", old: { into: "second_chance" } },
+  { tag: "pick_roll", row: "Action", label: "Pick & roll", short: "P&R", key: "", old: { into: "ball_screen" } },
+  { tag: "pick_pop", row: "Action", label: "Pick & pop", short: "P&P", key: "", old: { into: "ball_screen" } },
+  { tag: "handoff", row: "Action", label: "Handoff", short: "DHO", key: "", old: { into: "ball_screen" } },
+  { tag: "drive_kick", row: "Action", label: "Drive & kick", short: "Kick", key: "", old: { into: "catch_shoot" } },
+  { tag: "off_screen", row: "Action", label: "Off screen", short: "Screen", key: "", old: { into: "cut" } },
+  { tag: "isolation", row: "Action", label: "Isolation", short: "Iso", key: "", old: {} },
+  { tag: "broken_play", row: "Action", label: "Broken play", short: "Broken", key: "", old: {} },
+  { tag: "crossover", row: "Move", label: "Crossover", short: "Cross", key: "", old: {} },
+  { tag: "spin", row: "Move", label: "Spin", short: "Spin", key: "", old: {} },
+  { tag: "vs_man", row: "Defense", label: "Vs man", short: "Man", key: "", old: {} },
 ];
+/** The coach's own tags taken off the buttons with those, by name. Free throws and and-ones are labeled without a tag. */
+const OLD_CUSTOM = new Map<string, { into?: PlayTag }>([
+  ["hit roller", { into: "ball_screen" }], ["catch and shoot mid", { into: "catch_shoot" }], ["vs 1-2-2 press", { into: "vs_press" }],
+  ...["ft", "and 1", "paint", "up and under", "jump stop", "jab right"].map((name) => [name, {}] as const),
+]);
 const BUILT_IN = new Map(PLAY_TAGS.map((t) => [t.tag, t]));
 
 const CUSTOM = "custom:";
@@ -52,15 +67,17 @@ export const CUSTOM_MAX = 24;
 export const isCustom = (tag: string): tag is CustomTag => tag.startsWith(CUSTOM);
 export function tagInfo(tag: PlayTag): TagInfo {
   const label = isCustom(tag) ? tag.slice(CUSTOM.length) : tag;
-  return BUILT_IN.get(tag) ?? { tag, row: "Yours", label, short: label, key: "" };
+  return BUILT_IN.get(tag) ?? { tag, row: "Yours", label, short: label, key: "", old: OLD_CUSTOM.get(label.toLowerCase()) };
 }
+/** The button a saved tag shows on: the one it was merged into, or its own. */
+export const buttonFor = (tag: PlayTag): PlayTag => tagInfo(tag).old?.into ?? tag;
 
 /** The tag for a name the coach typed: one that already exists if the name matches, else a new one. */
 export function tagNamed(name: string, custom: PlayTag[]): PlayTag | null {
   const label = name.replace(/\s+/g, " ").trim().slice(0, CUSTOM_MAX).trim();
   if (!label) return null;
   const same = (t: TagInfo) => t.label.toLowerCase() === label.toLowerCase();
-  return [...PLAY_TAGS, ...custom.map(tagInfo)].find(same)?.tag ?? `${CUSTOM}${label}`;
+  return buttonFor([...PLAY_TAGS, ...custom.map(tagInfo)].find(same)?.tag ?? `${CUSTOM}${label}`);
 }
 
 /** A tag's name on one basket. Transition on a three is a transition 3, with no second tap. */
@@ -76,14 +93,13 @@ export function tagRank(tags: string[]) {
 
 /** The coach's own tags among some saved ones, most used first, then by name. */
 export function customTags(tags: string[], rank?: Map<string, number>): PlayTag[] {
-  return [...new Set(tags.filter(isCustom))].sort((a, b) => (rank?.get(b) ?? 0) - (rank?.get(a) ?? 0) || a.localeCompare(b));
+  return [...new Set(tags.filter(isCustom))].filter((t) => !BUILT_IN.has(t)).sort((a, b) => (rank?.get(b) ?? 0) - (rank?.get(a) ?? 0) || a.localeCompare(b));
 }
 
 /** Tags that can't both be true of one basket: turning one on turns the other off. */
 export const EXCLUSIVE: Partial<Record<PlayTag, PlayTag>> = {
-  drive_left: "drive_right", drive_right: "drive_left", putback: "second_chance", second_chance: "putback",
-  blob: "slob", slob: "blob", vs_man: "vs_zone", vs_zone: "vs_man",
-  pick_roll: "pick_pop", pick_pop: "pick_roll", finish_left: "finish_right", finish_right: "finish_left",
+  drive_left: "drive_right", drive_right: "drive_left",
+  blob: "slob", slob: "blob", vs_zone: "vs_man", finish_left: "finish_right", finish_right: "finish_left",
 };
 
 /** A row of event_tags. value 'no' means the coach took off a tag the Tally suggested. */
@@ -189,10 +205,10 @@ export function tagsByEvent(events: ClipEvent[], plays: TallyEventRow[], rows: T
 export type PlayGroup = PlayTag | "transition_3" | "none";
 const MAIN_GROUPS: { key: PlayGroup; label: string }[] = [
   { key: "transition", label: "Transition" }, { key: "transition_3", label: "Transition 3s" },
-  { key: "off_turnover", label: "Points off TO" }, { key: "putback", label: "Putbacks" },
-  { key: "second_chance", label: "2nd chance" }, { key: "catch_shoot", label: "Catch & shoot 3s" },
-  { key: "isolation", label: "Isolation" }, { key: "drive_left", label: "Drove left" },
-  { key: "drive_right", label: "Drove right" }, { key: "broken_play", label: "Broken plays" },
+  { key: "off_turnover", label: "Points off TO" }, 
+  { key: "second_chance", label: "2nd chance" }, { key: "catch_shoot", label: "Catch & shoot" },
+  { key: "drive_left", label: "Drove left" },
+  { key: "drive_right", label: "Drove right" },
 ];
 const MAIN = new Set(MAIN_GROUPS.map((g) => g.key));
 /** The main play types always, any other tag once a basket has it, then the baskets with none. */

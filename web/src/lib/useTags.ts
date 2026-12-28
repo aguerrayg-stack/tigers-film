@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { customTags, EXCLUSIVE, tagRank, tagsByEvent, type PlayTag, type TagRow } from "./playTags";
+import { buttonFor, customTags, EXCLUSIVE, tagRank, tagsByEvent, type PlayTag, type TagRow } from "./playTags";
 import type { TallyEventRow } from "./tallyMatch";
 import type { ClipEvent } from "./types";
 
@@ -17,9 +17,11 @@ export function useTags(events: ClipEvent[], plays: TallyEventRow[], initial: Ta
 
   async function toggle(eventId: string, tag: PlayTag) {
     const has = (t: PlayTag) => !!tags.get(eventId)?.some((x) => x.tag === t);
-    const on = !has(tag);
+    // Older tags merged into this button go off with it.
+    const under = (tags.get(eventId) ?? []).map((x) => x.tag).filter((t) => buttonFor(t) === tag);
+    const on = !under.length;
     const other = EXCLUSIVE[tag];
-    const next: TagRow[] = [{ event_id: eventId, tag, value: on ? "yes" : "no", source: "coach" }];
+    const next: TagRow[] = (on ? [tag] : under).map((t) => ({ event_id: eventId, tag: t, value: on ? "yes" : "no", source: "coach" }));
     if (on && other && has(other)) next.push({ event_id: eventId, tag: other, value: "no", source: "coach" });
     const replaced = (r: TagRow) => r.event_id === eventId && next.some((n) => n.tag === r.tag);
     const before = rows.filter(replaced);
