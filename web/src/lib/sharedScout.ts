@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SUPABASE_KEY, SUPABASE_URL } from "./supabase/env";
 import { scoutedTeams, type Basket, type OppRoster } from "./baskets";
 import { tagLabels } from "./clipTags";
+import { tokenOf } from "./shareCode";
 import { tagsByEvent, type TagRow } from "./playTags";
 
 /** Links to the film last this long after the page is opened. */
@@ -10,8 +11,9 @@ const HOURS = 12;
 type Shared = { team_id: string; us: string; opponent: string; season: string; roster: OppRoster[]; clips: (Basket & { tags: TagRow[] })[] };
 
 /** What a players' link opens, or null when it's off or wrong. Reads as nobody in particular: the link is the only key. */
-export async function loadShared(token: string) {
-  if (!/^[0-9a-f]{48}$/.test(token)) return null;
+export async function loadShared(code: string) {
+  const token = tokenOf(code);
+  if (!token) return null;
   const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false }, global: { headers: { "x-share-token": token } } });
   const { data, error } = await supabase.rpc("shared_scout", { link_token: token });
   if (error) throw new Error(error.message);

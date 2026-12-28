@@ -2,14 +2,15 @@
 
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { codeOf, newShareToken } from "@/lib/shareCode";
 
-/** Coach: a link that opens this team's clips and the players' page of the report without signing in. */
+/** Coach: a link that opens this team's clips and the report shown to players without signing in. */
 export default function ShareScout({ teamId, opponent, season }: { teamId: string; opponent: string; season: string }) {
   const [open, setOpen] = useState(false);
   const [link, setLink] = useState<{ id: string; token: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const url = link ? `${location.origin}/s/${link.token}` : "";
+  const url = link ? `${location.origin}/s/${codeOf(link.token)}` : "";
   const fail = (e: { message: string; code?: string }) =>
     setMsg(/share_links|schema cache/.test(e.message) ? "Sharing needs a one-time database step first: run the share links file in Supabase." : e.message);
 
@@ -26,7 +27,7 @@ export default function ShareScout({ teamId, opponent, season }: { teamId: strin
 
   async function make() {
     setBusy(true); setMsg(null);
-    const token = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const token = newShareToken();
     const { data, error } = await createClient().from("share_links").insert({ team_id: teamId, opponent, season, token }).select("id, token").single();
     setBusy(false);
     if (error) return fail(error);
@@ -54,11 +55,12 @@ export default function ShareScout({ teamId, opponent, season }: { teamId: strin
       {open && (
         <div className="order-last basis-full rounded-2xl bg-panel p-4">
           <p className="font-semibold">Players&apos; link</p>
-          <p className="mt-0.5 muted">Anyone with this link can watch {opponent}&apos;s clips and read the players&apos; page, with no login. The full report and everything else stay private.</p>
+          <p className="mt-0.5 muted">Anyone with this link can watch {opponent}&apos;s clips and read the report you show to players, with no login. Everything else stays private.</p>
           {link ? (
             <div className="mt-3 flex flex-wrap gap-2">
               <input readOnly value={url} aria-label="Players' link" className="input min-w-0 flex-1 basis-64" onFocus={(e) => e.target.select()} />
               <button type="button" className="btn" onClick={copy}>Copy link</button>
+              {codeOf(link.token) === link.token && <button type="button" className="btn-ghost" disabled={busy} onClick={make} title="The long link keeps working too">Make it shorter</button>}
               <button type="button" className="btn-ghost" disabled={busy} onClick={turnOff}>Turn off</button>
             </div>
           ) : <button type="button" className="btn mt-3" disabled={busy} onClick={make}>{busy ? "One moment…" : "Make the link"}</button>}

@@ -20,6 +20,7 @@ import BasketStrip from "./BasketStrip";
 import TagBar from "./TagBar";
 import Watch, { canWatch } from "./Watch";
 import { tagLabels } from "@/lib/clipTags";
+import { oncePerFoul, withFoul } from "@/lib/fouls";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
 
@@ -399,14 +400,15 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   ];
   const show = (f: Filter) => { setFilter(f); setSel(null); };
 
-  const watchable = shown.filter(canWatch);
+  const { clips: once, fouled } = oncePerFoul(shown, (e) => e);
+  const watchable = once.filter(canWatch);
   // Takes the place of the tag buttons, whose keyboard letters would otherwise still be tagging.
   if (watching && watchable.length) {
     const leave = (id: string | null) => { setWatching(false); if (id) setSel(id); };
     return (
-      <Watch start={current?.id} onClose={leave} onEdit={isCoach ? leave : undefined}
+      <Watch start={(watchable.find((e) => current && e.t_start_s >= current.t_start_s) ?? watchable.at(-1))?.id} onClose={leave} onEdit={isCoach ? leave : undefined}
         clips={watchable.map((e) => ({
-          event: e, who: (e.confirmed_at && e.extra?.scorer_label) || sideName(e), tags: tagLabels(e, tags.get(e.id) ?? []),
+          event: e, who: (e.confirmed_at && e.extra?.scorer_label) || sideName(e), tags: withFoul(tagLabels(e, tags.get(e.id) ?? []), fouled.has(e.id)),
           detail: [e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "", scoreAfter(e) && `score ${scoreAfter(e)}`].filter(Boolean).join(", "),
         }))} />
     );
