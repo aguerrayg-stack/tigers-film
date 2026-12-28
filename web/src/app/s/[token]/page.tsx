@@ -1,0 +1,74 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { connection } from "next/server";
+import { gameAgainst } from "@/lib/baskets";
+import { habits } from "@/lib/clipTags";
+import { loadScoutReports, REPORT_BUCKET, reportFolder } from "@/lib/scoutReports";
+import { filmLinks, loadShared } from "@/lib/sharedScout";
+import ClipLinks from "@/components/ClipLinks";
+import PlayerCard from "@/components/PlayerCard";
+import PlaylistPlayer from "@/components/PlaylistPlayer";
+import ScoutHead from "@/components/ScoutHead";
+import ScoutReport from "@/components/ScoutReport";
+
+export const metadata: Metadata = { title: "Scouting playlist", robots: { index: false, follow: false }, referrer: "no-referrer" };
+
+/** What players see from the coach's link, with no login: the scouted team's players, their clips, and the players' page. */
+export default async function SharedScout({ params, searchParams }: PageProps<"/s/[token]">) {
+  await connection(); // the coach can turn the link off at any time
+  const [{ token }, { player, view }] = await Promise.all([params, searchParams]);
+  const shared = await loadShared(token);
+  if (!shared) {
+    return (
+      <div className="mx-auto mt-10 max-w-md card text-center">
+        <h1 className="text-xl font-bold">This link is off</h1>
+        <p className="mt-1 muted">Ask your coach for a new one.</p>
+      </div>
+    );
+  }
+  const { supabase, team: t, tags, us, teamId } = shared;
+  const home = `/s/${token}`;
+  const reports = await loadScoutReports(supabase, teamId, t.name, false);
+  const links = { report: reports.players ? `${home}?view=report` : null, all: `${home}?view=all`, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
+  const back = { href: home, label: "Back to all players" };
+  const p = t.players.find((x) => x.jersey === player);
+
+  if (view === "report" && reports.players) {
+    const { data } = await supabase.storage.from(REPORT_BUCKET).createSignedUrl(reports.players.path, 12 * 3600);
+    return (
+      <div data-wide className="space-y-3">
+        <ScoutHead team={t} at="report" links={links} back={back} />
+        <ScoutReport folder={reportFolder(teamId, t.name)} reports={reports} isCoach={false} url={data?.signedUrl} />
+      </div>
+    );
+  }
+  if (p || view === "all") {
+    const list = p?.baskets ?? t.baskets;
+    return (
+      <div data-wide className="space-y-3">
+        <ScoutHead team={t} at={p ?? "all"} links={links} back={back} />
+        <ClipLinks links={await filmLinks(supabase, list)}>
+          <PlaylistPlayer key={p?.jersey ?? "all"} filters names={!p} tags={tags} isCoach={false}
+            items={list.map((e) => ({ id: e.id, note: null, events: { ...e, games: { ...e.games, opponent: gameAgainst(e.games, us) } } }))} />
+        </ClipLinks>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+        <div>
+          <h1 className="text-2xl font-bold">{t.name}</h1>
+          <p className="muted">{t.games.length} game{t.games.length === 1 ? "" : "s"} on film. Tap a player to watch how they score.</p>
+        </div>
+        <span className="flex flex-wrap gap-2 sm:ml-auto">
+          {links.report && <Link href={links.report} className="btn-ghost">Scouting report</Link>}
+          <Link href={links.all} className="btn">Watch the whole team</Link>
+        </span>
+      </div>
+      <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+        {t.players.map((x) => <li key={x.jersey}><PlayerCard p={x} href={links.player(x.jersey)} note={habits(x.baskets.map((e) => e.id), tags)} /></li>)}
+      </ul>
+    </div>
+  );
+}

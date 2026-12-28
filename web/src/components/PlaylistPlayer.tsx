@@ -4,29 +4,47 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtTime } from "@/lib/season";
+import { fitsTags, GROUP_ORDER, mainGroup, pickedLabel, tagGroups } from "@/lib/tagGroups";
 import type { ClipEvent } from "@/lib/types";
 import ClipPlayer from "./ClipPlayer";
+import TagPicker from "./TagPicker";
 import Watch, { canWatch } from "./Watch";
 
 type Item = { id: string; note: string | null; events: ClipEvent & { games: { opponent: string; game_date: string; film_source: string | null; film_url: string | null } } };
 
 const KINDS = [["all", "All"], ["three", "Threes"], ["two", "Twos"], ["ft", "Free throws"]] as const;
+type GroupBy = "play" | "game" | "player";
 type Kind = (typeof KINDS)[number][0];
 const kindOf = (e: ClipEvent): Kind => (e.type === "ft_made" ? "ft" : e.points === 3 ? "three" : "two");
 
-/** Plays clips one after another, with the list beside the film, split by game. */
-export default function PlaylistPlayer({ items, isCoach, filters = false, tags = {} }: {
-  items: Item[]; isCoach: boolean; /** Tag names by event id. */ tags?: Record<string, string[]>; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean;
+/** Plays clips one after another, with the list beside the film, grouped by play type, game or player. */
+export default function PlaylistPlayer({ items, isCoach, filters = false, names = false, tags = {} }: {
+  items: Item[]; isCoach: boolean; /** Tag names by event id. */ tags?: Record<string, string[]>; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean; /** A whole team's baskets: put the scorer on each line. */ names?: boolean;
 }) {
   const router = useRouter();
   const [i, setI] = useState(0);
   const [auto, setAuto] = useState(true);
   const [kind, setKind] = useState<Kind>("all");
   const [game, setGame] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
+  const [choosing, setChoosing] = useState(false);
+  // Play types once most clips have one. A playlist the coach put in order keeps its order.
+  const [by, setBy] = useState<GroupBy>(() => (filters && items.filter((it) => tags[it.events.id]?.length).length * 2 > items.length ? "play" : "game"));
   const [watching, setWatching] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  const shown = items.filter((it) => (!game || it.events.game_id === game) && (kind === "all" || kindOf(it.events) === kind));
+  const tagsOf = (it: Item) => tags[it.events.id] ?? [];
+  // Each filter counts what the others leave.
+  const fits = (it: Item, skip?: "kind" | "tag") => (!game || it.events.game_id === game)
+    && (skip === "kind" || kind === "all" || kindOf(it.events) === kind) && (skip === "tag" || fitsTags(tagsOf(it), picked));
+  const heading = (it: Item) => (by === "play" ? mainGroup(tagsOf(it), it.events.type === "ft_made", picked)
+    : by === "player" ? it.events.extra?.scorer_label ?? `#${it.events.jersey_read}` : `${it.events.games.opponent}, ${fmtDate(it.events.games.game_date)}`);
+  const left = items.filter((it) => fits(it));
+  // In group order, and in the order they came inside a group: they play in the order they're listed.
+  const heads = [...new Set(left.map(heading))];
+  if (by === "play") heads.sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b));
+  if (by === "player") heads.sort((a, b) => left.filter((it) => heading(it) === b).length - left.filter((it) => heading(it) === a).length);
+  const shown = filters ? heads.flatMap((h) => left.filter((it) => heading(it) === h)) : left;
   const at = Math.min(i, shown.length - 1);
   const cur = shown[at];
 
@@ -47,17 +65,21 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
   }
 
   const games = [...new Map(items.map((it) => [it.events.game_id, it.events.games])).entries()];
-  const groups: { id: string; g: Item["events"]["games"]; from: number; list: Item[] }[] = [];
+  const groups: { name: string; from: number; list: Item[] }[] = [];
   shown.forEach((it, n) => {
-    const last = groups.at(-1);
-    if (last?.id === it.events.game_id) last.list.push(it); else groups.push({ id: it.events.game_id, g: it.events.games, from: n, list: [it] });
+    const last = groups.at(-1), name = heading(it);
+    if (last?.name === name) last.list.push(it); else groups.push({ name, from: n, list: [it] });
   });
+  const allTags = filters ? items.map(tagsOf) : [];
   // One player's list doesn't need their name on every line.
-  const title = (it: Item) => {
+  const title = (it: Item) => (names && by !== "player" ? `${it.events.extra?.scorer_label ?? `#${it.events.jersey_read}`}, ${shot(it).toLowerCase()}` : shot(it));
+  const shot = (it: Item) => {
     if (!filters) return it.events.title ?? "Clip";
     if (it.events.type === "ft_made") return (it.events.points ?? 1) > 1 ? `${it.events.points} free throws` : "Free throw";
     return it.events.points === 3 ? "Three" : it.events.extra?.play === "and_one" ? "And-one" : "Two";
   };
+
+  const under = (it: Item) => [...tagsOf(it), by !== "game" && games.length > 1 ? `vs ${it.events.games.opponent}` : ""].filter(Boolean).join(", ");
 
   const watchable = shown.filter((it) => canWatch(it.events));
   if (watching && watchable.length) {
@@ -67,6 +89,7 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
           event: it.events, tags: tags[it.events.id] ?? [],
           who: it.events.extra?.scorer_label ?? it.events.title ?? "Clip",
           detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", it.note ?? ""].filter(Boolean).join(", "),
+          group: filters ? heading(it) : undefined,
         }))} />
     );
   }
@@ -89,7 +112,7 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
             {cur.note && <p className="text-accent">{cur.note}</p>}
             {msg && <p role="alert" className="text-sm text-amber-200">{msg}</p>}
           </>
-        ) : <p className="rounded-2xl bg-panel p-4 muted">No clips like that. Pick another game or shot.</p>}
+        ) : <p className="rounded-2xl bg-panel p-4 muted">No clips like that. Pick another game, shot or play type.</p>}
       </div>
       <div className="flex min-w-0 flex-col gap-2 lg:max-h-[calc(100dvh-9rem)]">
         {filters && games.length > 1 && (
@@ -101,17 +124,34 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
         {filters && (
           <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Kind of shot">
             {KINDS.map(([k, label]) => {
-              const n = items.filter((it) => (!game || it.events.game_id === game) && (k === "all" || kindOf(it.events) === k)).length;
+              const n = items.filter((it) => fits(it, "kind") && (k === "all" || kindOf(it.events) === k)).length;
               return (k === "all" || n > 0 || kind === k) && (
                 <button key={k} type="button" aria-pressed={kind === k} onClick={() => { setKind(k); setI(0); }} className={`seg px-2 ${kind === k ? "seg-on" : ""}`}>{label} <span className="opacity-70">{n}</span></button>
               );
             })}
           </div>
         )}
+        {filters && (
+          <div className="flex gap-2">
+            <select className="input min-w-0 flex-1" aria-label="Group clips by" value={by} onChange={(e) => { setBy(e.target.value as GroupBy); setI(0); }}>
+              <option value="play">Grouped by play type</option>
+              <option value="game">Grouped by game</option>
+              {names && <option value="player">Grouped by player</option>}
+            </select>
+            <button type="button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)} className={`btn-ghost min-w-0 max-w-[55%] ${picked.length ? "border-accent text-accent" : ""}`}>
+              <span className="truncate">{pickedLabel(picked, tagGroups(allTags)) || "Play types"}</span><span aria-hidden="true" className="text-white/50">{choosing ? "▴" : "▾"}</span>
+            </button>
+          </div>
+        )}
+        {filters && choosing && (
+          <div className="shrink-0 rounded-2xl bg-panel p-3 lg:max-h-[45dvh] lg:overflow-y-auto">
+            <TagPicker all={allTags} left={items.filter((it) => fits(it, "tag")).map(tagsOf)} picked={picked} onPick={(t) => { setPicked(t); setI(0); }} />
+          </div>
+        )}
         <div ref={list} className="min-h-0 overflow-y-auto rounded-2xl bg-panel p-2">
           {groups.map((gr) => (
             <div key={gr.from} className="pb-2">
-              <p className="px-2 py-1.5 text-[13px] text-white/60">{gr.g.opponent}, {fmtDate(gr.g.game_date)}</p>
+              <p className="flex px-2 py-1.5 text-[13px] font-semibold text-white/70"><span className="min-w-0 flex-1 truncate">{gr.name}</span><span className="font-normal text-white/50 tabular-nums">{gr.list.length}</span></p>
               <ol>
                 {gr.list.map((it, k) => {
                   const n = gr.from + k, on = n === at;
@@ -120,7 +160,10 @@ export default function PlaylistPlayer({ items, isCoach, filters = false, tags =
                       <button onClick={() => setI(n)} aria-current={on || undefined}
                         className={`flex w-full items-baseline gap-3 rounded-lg px-2 py-2 text-left text-sm ${on ? "bg-accent font-semibold text-black" : "hover:bg-white/5"}`}>
                         <span className={`w-5 tabular-nums ${on ? "" : "text-white/50"}`}>{n + 1}</span>
-                        <span className="min-w-0 flex-1 truncate">{title(it)}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{title(it)}</span>
+                          {filters && under(it) && <span className={`block truncate text-[13px] font-normal ${on ? "text-black/70" : "text-white/55"}`}>{under(it)}</span>}
+                        </span>
                         <span className={`tabular-nums ${on ? "text-black/70" : "text-white/50"}`}>{it.events.period ? `${it.events.period > 4 ? "OT" : `Q${it.events.period}`}  ` : ""}{fmtTime(it.events.t_event_s ?? it.events.t_start_s)}</span>
                       </button>
                     </li>

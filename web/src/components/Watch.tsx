@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { ClipEvent } from "@/lib/types";
+import { fitsTags, pickedLabel, tagGroups } from "@/lib/tagGroups";
+import { useClipLinks } from "./ClipLinks";
+import TagPicker from "./TagPicker";
 import Draw, { type Mark } from "./Draw";
 
 /** One clip to watch: who scored, the situation, and its tags, ready to read off the screen. */
-export type WatchClip = { event: ClipEvent; who: string; detail: string; tags: string[] };
+export type WatchClip = { event: ClipEvent; who: string; detail: string; tags: string[]; /** Heading it goes under in the list, when the clips come grouped. */ group?: string };
 
 const SPEEDS = [1, 0.5, 0.25];
 const HIDE_MS = 2500;
@@ -24,10 +27,12 @@ export default function Watch({ clips, start, onClose, onEdit }: {
 }) {
   const box = useRef<HTMLDivElement>(null);
   const videos = useRef(new Map<string, HTMLVideoElement>());
-  const [urls, setUrls] = useState<Map<string, string> | null>(null);
+  const links = useClipLinks();
+  const [asked, setUrls] = useState<Map<string, string> | null>(null);
+  const urls = useMemo(() => (links ? new Map(Object.entries(links)) : asked), [links, asked]);
   const [err, setErr] = useState<string | null>(null);
   const [id, setId] = useState<string | null>(start && clips.some((c) => c.event.id === start) ? start : clips[0]?.event.id ?? null);
-  const [tag, setTag] = useState("");
+  const [picked, setPicked] = useState<string[]>([]);
   const [who, setWho] = useState("");
   const [panel, setPanel] = useState(false);
   const [info, setInfo] = useState(true);
@@ -41,7 +46,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   const [awake, setAwake] = useState(true);
   const sleep = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const list = clips.filter((c) => (!tag || c.tags.includes(tag)) && (!who || c.who === who));
+  const list = clips.filter((c) => fitsTags(c.tags, picked) && (!who || c.who === who));
   const at = Math.max(0, list.findIndex((c) => c.event.id === id));
   const cur = list[at] as WatchClip | undefined;
   const next = list[at + 1] as WatchClip | undefined;
@@ -50,6 +55,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   // Links for every clip at once, so the next one is ready before this one ends.
   const paths = [...new Set(clips.map((c) => c.event.clip_path!))].join("\n");
   useEffect(() => {
+    if (links) return;
     let gone = false;
     createClient().storage.from("clips").createSignedUrls(paths.split("\n"), 4 * 60 * 60).then(({ data, error }) => {
       if (gone) return;
@@ -57,7 +63,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
       setUrls(new Map((data ?? []).flatMap((d) => (d.path && d.signedUrl ? [[d.path, d.signedUrl]] : []))));
     });
     return () => { gone = true; };
-  }, [paths]);
+  }, [links, paths]);
 
   // Take over the screen. Safari on iPhone can't, so there it covers the page instead.
   const close = useRef(() => {});
@@ -110,7 +116,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
     setFrame({ w: v.videoWidth, h: v.videoHeight });
   };
   const slower = () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
-  const pickTag = (t: string) => { setTag(t); setId(null); };
+  const pickTags = (t: string[]) => { setPicked(t); setId(null); };
   const pickWho = (w: string) => { setWho(w); setId(null); };
 
   useEffect(() => {
@@ -137,8 +143,8 @@ export default function Watch({ clips, start, onClose, onEdit }: {
     for (const c of from) for (const k of pick(c)) n.set(k, (n.get(k) ?? 0) + 1);
     return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
-  const tagCounts = count((c) => c.tags, clips.filter((c) => !who || c.who === who));
-  const whoCounts = count((c) => [c.who], clips.filter((c) => !tag || c.tags.includes(tag)));
+  const label = [who, pickedLabel(picked, tagGroups(clips.map((c) => c.tags)))].filter(Boolean).join(", ");
+  const whoCounts = count((c) => [c.who], clips.filter((c) => fitsTags(c.tags, picked)));
   const show = awake || paused || panel;
   const btn = "grid h-11 min-w-11 place-items-center rounded-xl px-3 text-sm font-semibold text-white transition hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-30";
   const on = "bg-accent text-black hover:bg-accent";
@@ -202,7 +208,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
             <button type="button" className={`${btn} ${repeat ? on : ""}`} aria-pressed={repeat} onClick={() => setRepeat(!repeat)}>Loop</button>
             <button type="button" className={`${btn} ${speed < 1 ? on : ""}`} aria-label={`Speed ${speed}`} onClick={slower} title="S">{speed === 1 ? "Slow" : speed === 0.5 ? "1/2 speed" : "1/4 speed"}</button>
             <button type="button" className={`${btn} ${info ? "" : "text-white/50"}`} aria-pressed={info} onClick={() => setInfo(!info)} title="T">{info ? "Hide tags" : "Show tags"}</button>
-            <button type="button" className={`${btn} ${tag || who ? on : ""}`} aria-expanded={panel} onClick={() => setPanel(!panel)} title="C">{tag || who || "Choose clips"}</button>
+            <button type="button" className={`${btn} max-w-64 ${label ? on : ""}`} aria-expanded={panel} onClick={() => setPanel(!panel)} title="C"><span className="max-w-full truncate">{label || "Choose clips"}</span></button>
           </div>
         </div>
       </div>
@@ -220,17 +226,12 @@ export default function Watch({ clips, start, onClose, onEdit }: {
           )}
           <div>
             <p className="mb-1.5 text-sm text-white/60">Play type</p>
-            <div className="flex flex-wrap gap-1.5">
-              {[["", clips.filter((c) => !who || c.who === who).length] as [string, number], ...tagCounts].map(([t, n]) => (
-                <button key={t || "all"} type="button" aria-pressed={tag === t} onClick={() => pickTag(t)}
-                  className={`rounded-lg border px-2.5 py-1.5 text-sm ${tag === t ? "border-accent bg-accent font-semibold text-black" : "border-line hover:border-accent/60"}`}>{t || "All"} <span className="opacity-70">{n}</span></button>
-              ))}
-            </div>
-            {!tagCounts.length && <p className="mt-2 text-sm text-white/60">None of these clips have tags yet.</p>}
+            <TagPicker all={clips.map((c) => c.tags)} left={clips.filter((c) => !who || c.who === who).map((c) => c.tags)} picked={picked} onPick={pickTags} />
           </div>
           <ol className="-mx-1">
             {list.map((c, n) => (
               <li key={c.event.id}>
+                {c.group && c.group !== list[n - 1]?.group && <p className="px-2 pt-3 pb-1 text-[13px] font-semibold text-white/60">{c.group}</p>}
                 <button type="button" aria-current={c.event.id === curId || undefined} onClick={() => setId(c.event.id)}
                   className={`flex w-full gap-3 rounded-lg px-2 py-2 text-left text-sm ${c.event.id === curId ? "bg-white/10" : "hover:bg-white/5"}`}>
                   <span className="w-5 text-white/50 tabular-nums">{n + 1}</span>

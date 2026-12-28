@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { ClipEvent } from "./types";
 
-export type BasketGame = { opponent: string; game_date: string; season: string; kind: string; location: string | null; film_source: string | null; film_url: string | null };
+export type BasketGame = { opponent: string; game_date: string; season: string; kind: string; location: string | null; film_source: string | null; film_url: string | null; /** Scouting film: who the scouted team played. */ other_team?: string | null };
 export type Basket = ClipEvent & { games: BasketGame };
 export type PlayerBaskets = { jersey: string; name: string; baskets: Basket[]; games: number };
 
@@ -11,7 +11,7 @@ export async function loadBaskets(supabase: SupabaseClient, teamId: string, jers
   // Supabase returns at most 1,000 rows a request: read page by page.
   for (let from = 0; ; from += 1000) {
     let q = supabase.from("events")
-      .select("*, games!inner(opponent, game_date, season, kind, location, film_source, film_url, team_id)")
+      .select("*, games!inner(*)")
       .eq("games.team_id", teamId).in("type", ["made_fg", "ft_made"]);
     if (jersey) q = q.eq("side", "us").eq("jersey_read", jersey).not("confirmed_at", "is", null);
     const { data, error } = await q.order("t_start_s").order("id").range(from, from + 999);
@@ -25,6 +25,31 @@ export async function loadBaskets(supabase: SupabaseClient, teamId: string, jers
 /** Is this one of our players' confirmed baskets? Scouting film is other teams' players, so it never counts. */
 export const isOurs = (e: Basket) => e.side === "us" && !!e.confirmed_at && !!e.jersey_read && e.games.kind !== "scouting";
 
+/** Points and makes in some baskets. An and-one is a two and a free throw. */
+export function makes(list: Basket[]) {
+  const n = { points: 0, twos: 0, threes: 0, fts: 0 };
+  for (const e of list) {
+    const p = e.points ?? 0, andOne = e.extra?.play === "and_one";
+    n.points += p;
+    if (e.type === "ft_made") n.fts += p;
+    else if (p === 3 && !andOne) n.threes++;
+    else { n.twos++; if (andOne) n.fts += Math.max(0, p - 2); }
+  }
+  return n;
+}
+
+/** Our players' points a game from the box scores, by jersey number. */
+export async function pointsPerGame(supabase: SupabaseClient, teamId: string, season: string) {
+  const { data } = await supabase.from("player_game_stats").select("jersey_number, pts, games!inner(team_id, season, kind)")
+    .eq("games.team_id", teamId).eq("games.season", season).neq("games.kind", "scouting").eq("side", "us").eq("is_team_total", false).not("jersey_number", "is", null);
+  const sums = new Map<string, { pts: number; n: number }>();
+  for (const l of data ?? []) {
+    const s = sums.get(l.jersey_number) ?? { pts: 0, n: 0 };
+    sums.set(l.jersey_number, { pts: s.pts + (l.pts ?? 0), n: s.n + 1 });
+  }
+  return new Map([...sums].map(([j, s]) => [j, s.pts / s.n]));
+}
+
 /** Newest game first, then film order. */
 export const byGameThenTime = (a: Basket, b: Basket) =>
   b.games.game_date.localeCompare(a.games.game_date) || a.game_id.localeCompare(b.game_id) || a.t_start_s - b.t_start_s;
@@ -34,13 +59,55 @@ export const byGameThenTime = (a: Basket, b: Basket) =>
  * same player can be "Pep" in one Tally and "Jayden Pimentel" in the next.
  */
 export function playersOf(baskets: Basket[], roster: Map<string, string>): PlayerBaskets[] {
+  return byJersey(baskets.filter(isOurs), roster);
+}
+
+function byJersey(baskets: Basket[], roster: Map<string, string>): PlayerBaskets[] {
   const map = new Map<string, Basket[]>();
-  for (const e of baskets.filter(isOurs)) map.set(e.jersey_read!, [...(map.get(e.jersey_read!) ?? []), e]);
+  for (const e of baskets) map.set(e.jersey_read!, [...(map.get(e.jersey_read!) ?? []), e]);
   return [...map].map(([jersey, list]) => {
     list.sort(byGameThenTime);
     return { jersey, name: roster.get(jersey) ?? nameOn(list), baskets: list, games: new Set(list.map((e) => e.game_id)).size };
   }).sort((a, b) => b.baskets.length - a.baskets.length || Number(a.jersey) - Number(b.jersey));
 }
+
+export type ScoutedTeam = {
+  name: string; /** Games with film of them, newest first. */ games: string[]; players: PlayerBaskets[]; /** Every basket of theirs with a scorer. */ baskets: Basket[];
+  /** Their baskets nobody has named a scorer for yet, by game. */ toCheck: Map<string, number>;
+};
+
+/** Playlist page of a team we scout, or of one of its players. */
+export const scoutHref = (team: string, jersey?: string) => `/playlists/scouting/${encodeURIComponent(team)}${jersey ? `?player=${encodeURIComponent(jersey)}` : ""}`;
+
+export const sameTeam = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Teams with scouting film this season and each of their players' baskets, across every game with
+ * film of them. Once we play them, our own film of that game counts too.
+ */
+export function scoutedTeams(baskets: Basket[], season: string, rosters: OppRoster[]): ScoutedTeam[] {
+  const inSeason = baskets.filter((e) => e.games.season === season && e.side === "opp").sort(byGameThenTime);
+  const names = new Map(inSeason.filter((e) => e.games.kind === "scouting").map((e) => [e.games.opponent.trim().toLowerCase(), e.games.opponent.trim()]));
+  return [...names.values()].map((name) => {
+    const theirs = inSeason.filter((e) => sameTeam(e.games.opponent, name));
+    const named = theirs.filter((e) => e.confirmed_at && e.jersey_read);
+    const toCheck = new Map<string, number>();
+    for (const e of theirs) if (!e.confirmed_at || !e.jersey_read) toCheck.set(e.game_id, (toCheck.get(e.game_id) ?? 0) + 1);
+    const roster = new Map(rosters.filter((r) => sameTeam(r.opponent_name ?? "", name) && !r.name.startsWith("#")).map((r) => [r.jersey_number, r.name]));
+    return { name, games: [...new Set(theirs.map((e) => e.game_id))], players: byJersey(named, roster), baskets: named, toCheck };
+  });
+}
+
+export type OppRoster = { jersey_number: string; name: string; opponent_name: string | null };
+
+/** Other teams' rosters for a season. A player saved with no name is called by the number, like "#5". */
+export async function opponentRosters(supabase: SupabaseClient, teamId: string, season: string): Promise<OppRoster[]> {
+  const { data } = await supabase.from("players").select("jersey_number, name, opponent_name").eq("team_id", teamId).eq("season", season).eq("is_opponent", true);
+  return data ?? [];
+}
+
+/** Who a clip's game was against, from the side of the player in it: scouting film names the team they played, our own film names us. */
+export const gameAgainst = (g: BasketGame, us: string) => (g.kind === "scouting" ? g.other_team || "Other team" : us);
 
 /** The name used in the newest game that has one: "#2 Pep" is "Pep". */
 function nameOn(list: Basket[]) {
