@@ -13,8 +13,8 @@ from pathlib import Path
 import numpy as np
 
 from .picks import READER
-from .scorers import (BALL, FPS, HOOP_EVERY, RIM, Models, _describe, _path_back, _rims, _shooter, _shrink, _tracks,
-                      _votes, film_frames, match_hoop)
+from .scorers import (BALL, FPS, HOOP_EVERY, RIM, Models, _describe, _path_back, _rims, _shrink, _tracks,
+                      film_frames, match_hoop, name_shooter)
 
 BEFORE = 6.0  # seconds of film before the shot: a player is often easier to read before he shoots
 AFTER = 0.8
@@ -75,10 +75,7 @@ def who(s: Seen) -> dict:
     out["make"] = round(s.start + got[0] / FPS, 2)
     tracks = _tracks(s.people)
     for color in ("white", "dark"):
-        found = _shooter(got[0], path, tracks, color == "white")
-        if found:
-            let_go, track = found
-            out[color] = {"let_go": round(s.start + let_go / FPS, 2), "votes": _votes(track, let_go, s.reads)}
+        out[color] = name_shooter(got[0], path, tracks, color == "white", s.reads, s.start)
     return out
 
 

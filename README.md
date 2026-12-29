@@ -40,7 +40,7 @@ Tested on Tigers at McAllen (12/10): 54 score changes, final 56-53, every quarte
 - It takes a minute or two per basket, so it runs behind other jobs and picks up where it left off after a restart. It uses the Mac's graphics chip only if that gives the same answers as the processor.
 - If the box score lists at least 5 players for a side, only their numbers count.
 
-Opponent field goals named correctly: Weslaco High 24 of 30 (a game it had never seen; 18 of 18 when sure), Weslaco East 6 of 10 (3 of 4 when sure).
+Field goals named correctly with the roster given (engine 0.6.8), on two games its models had never seen: 52 of 66. On 135 baskets from five games: 102 right, 11 left blank, and 68 of 75 right when sure. Those three other games were partly used to teach the older model, so expect a little less on a new one.
 
 ## Missed shots from the film
 
