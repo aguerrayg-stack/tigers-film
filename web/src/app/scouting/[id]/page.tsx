@@ -56,7 +56,7 @@ export default async function ScoutedGame({ params, searchParams }: PageProps<"/
 
       {show && show.players.length > 0 && (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-          {show.players.map((p) => <li key={p.jersey}><PlayerCard p={p} href={scoutHref(show.name, p.jersey, only)} note={habits(p.baskets.map((e) => e.id), tags)} /></li>)}
+          {show.players.map((p) => <li key={p.jersey}><PlayerCard p={p} assists={show.players.some((x) => x.assists > 0)} href={scoutHref(show.name, p.jersey, only)} note={habits(p.baskets.map((e) => e.id), tags)} /></li>)}
         </ul>
       )}
       {left > 0 ? [...show!.toCheck].map(([game, n]) => (
