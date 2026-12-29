@@ -387,7 +387,7 @@ def match_hoop(top: np.ndarray, hoops: list[dict]) -> list[float] | None:
     for h in hoops:
         for z in ZOOMS:
             look = cv2.resize(h["im"], None, fx=z, fy=z)
-            if look.shape[0] > top.shape[0]:
+            if look.shape[0] > top.shape[0] or look.shape[1] > top.shape[1]:  # at the side of the picture
                 continue
             _, v, _, (px, py) = cv2.minMaxLoc(cv2.matchTemplate(top, look, cv2.TM_CCOEFF_NORMED))
             if v > best:
