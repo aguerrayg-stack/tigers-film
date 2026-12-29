@@ -295,9 +295,8 @@ def _shrink(im: np.ndarray) -> np.ndarray:
     return cv2.copyMakeBorder(small, 0, 0, 60, 60, cv2.BORDER_REPLICATE)
 
 
-def hoop_look(im: np.ndarray, rim: list[float]) -> dict | None:
-    """What a hoop looks like, cut out around a rim the model did find."""
-    top = _shrink(im)
+def hoop_look(top: np.ndarray, rim: list[float]) -> dict | None:
+    """What a hoop looks like in a picture from _shrink, cut out around a rim the model found."""
     x, y, w = (rim[0] + rim[2]) / 4 + 60, rim[1] / 2, (rim[2] - rim[0]) / 2
     x0, x1, y0, y1 = (round(v) for v in (x - 2.7 * w, x + 2.7 * w, y - 1.8 * w, y + 1.6 * w))
     if w < 8 or y0 < 0 or x0 < 0 or x1 > top.shape[1] or y1 > top.shape[0]:
@@ -320,27 +319,41 @@ def match_hoop(top: np.ndarray, hoops: list[dict]) -> list[float] | None:
     return found
 
 
-def learn_hoops(film: Path, times: list[float], most: int = 4) -> list[dict]:
+def _rim_finds(finder, im: np.ndarray) -> list[list[float]]:
+    """Every place the model thinks it might see a rim, faint ones too. Extra light helps with a pale net."""
+    rim = finder.find_rim(im, finder.whole(im))
+    if rim:
+        return [rim]
+    bright = np.clip(im * 1.5, 0, 255).astype(np.uint8)
+    return [b for pic in (im, bright) for x in (0, 427, 853, 1280) for b in finder.around(pic, x, 0)
+            if b[5] == RIM and b[1] < HOOP_TOP]
+
+
+def learn_hoops(film: Path, times: list[float], most: int = 6, tries: int = 16) -> list[dict]:
     """Looks at the hoops in this film: up to `most` that don't resemble each other."""
     from .shots import Finder  # it uses this module too
-    finder, looks, tops = Finder(threads=4), [], []
-    for t in times:
-        im = next(film_frames(film, max(0.0, t), 0.05), None)
-        if im is None:
-            continue
-        tops.append(_shrink(im))
-        rim = finder.find_rim(im, finder.whole(im))
-        look = hoop_look(im, rim) if rim else None
-        if look:
-            looks.append((rim[4], look, tops[-1]))
+    finder, stills = Finder(threads=4), []
+    for n, t in enumerate(times):
+        for s in (5, 3.5, 2):
+            im = next(film_frames(film, max(0.0, t - s), 0.05), None)
+            if im is not None:
+                stills.append((n, _shrink(im), _rim_finds(finder, im)))
+
+    def at(rim: list[float] | None, finds: list[list[float]]) -> bool:
+        return rim is not None and any(abs(rim[0] + rim[2] - b[0] - b[2]) < 50 and abs(rim[1] - b[1]) < 25 for b in finds)
+
     kept: list[dict] = []
-    for _, look, own in sorted(looks, key=lambda q: -q[0]):
-        if len(kept) == most:
+    maybe = sorted(((b[4], n, i) for i, (_, _, finds) in enumerate(stills) for n, b in enumerate(finds)), reverse=True)
+    for _, n, i in maybe:
+        if len(kept) == most or not tries:
             break
-        if kept and match_hoop(own, kept):
+        _, top, finds = stills[i]
+        look = hoop_look(top, finds[n])
+        if not look or (kept and at(match_hoop(top, kept), [finds[n]])):
             continue
-        # A real hoop is seen again and again; a mistake once or twice
-        if sum(match_hoop(top, [look]) is not None for top in tops) >= max(2, len(tops) // 20):
+        tries -= 1
+        # One faint find proves nothing. A real hoop is where the model has a hunch in several baskets.
+        if len({k for k, t, f in stills if f and at(match_hoop(t, [look]), f)}) >= min(3, len(times)):
             kept.append(look)
     return kept
 
@@ -458,8 +471,8 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         return
     models = Models(coreml=bool(job.get("coreml")))
     left = any(not Path(b["out"]).exists() for b in job["baskets"])
-    hoops = learn_hoops(film, [float(b["t"]) - s for b in job["baskets"] for s in (5, 3.5, 2)]) if left else []
-    log(f"learned {len(hoops)} looks at the hoops")
+    hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left else []
+    log(f"learned {len(hoops)} looks at the hoops from {len(job.get('makes') or job['baskets'])} baskets")
     for b in job["baskets"]:
         out = Path(b["out"])
         if out.exists():

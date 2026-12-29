@@ -3,7 +3,7 @@
 Kept apart from the reader so the engine doesn't need the vision libraries loaded to run."""
 from __future__ import annotations
 
-READER = 2  # goes up when the reader changes enough that old reads should be redone
+READER = 3  # goes up when the reader changes enough that old reads should be redone
 SURE = 3.0  # votes the winning number needs before the app fills it in by itself
 
 
