@@ -73,8 +73,10 @@ const sum = (l: Score[]) => l.reduce((n, s) => n + s.points, 0);
 export function scoresOf(game: { id: string; our_score: number | null; opp_score: number | null }, events: ClipEvent[], plays: TallyEventRow[]) {
   const film = fromFilm(events, plays), tally = fromTally(game.id, plays);
   if (!film.length || !tally.length) return film.length ? { scores: film, from: "film" as const } : { scores: tally, from: "tally" as const };
-  const final = game.our_score != null && game.opp_score != null ? game.our_score + game.opp_score : Math.max(sum(film), sum(tally));
-  const off = (l: Score[]) => Math.abs(sum(l) - final);
+  // Each team on its own: a reversed 53-56 adds up to the same total as the right 56-53. With no final score, the fuller one wins.
+  const { our_score: us, opp_score: opp } = game;
+  const points = (l: Score[], side: Side) => sum(l.filter((s) => s.side === side));
+  const off = (l: Score[]) => (us != null && opp != null ? Math.abs(points(l, "us") - us) + Math.abs(points(l, "opp") - opp) : -sum(l));
   return off(film) <= off(tally) ? { scores: film, from: "film" as const } : { scores: tally, from: "tally" as const };
 }
 
