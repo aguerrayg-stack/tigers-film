@@ -263,7 +263,8 @@ class Engine:
         for i in range(0, len(ids), 100):
             self.db.table("events").delete().in_("id", ids[i:i + 100]).execute()
 
-    def cut_clips(self, job: dict, film: tuple[dict, dict, Path] | None = None, progress_from: float = 0.0) -> str:
+    def cut_clips(self, job: dict, film: tuple[dict, dict, Path] | None = None, progress_from: float = 0.0,
+                  progress_to: float = 1.0) -> str:
         film = film or self._film(job)
         if not film:
             return "Game has no Mac film linked."
@@ -296,7 +297,7 @@ class Engine:
                 self.db.table("events").update({"clip_status": "error"}).eq("id", ev["id"]).execute()
                 failed += 1
             done_share = (i + 1) / len(events)
-            self.set_progress(job, progress_from + (1 - progress_from) * done_share)
+            self.set_progress(job, progress_from + (progress_to - progress_from) * done_share)
 
         msg = f"Cut {done} clips" + (f", {failed} failed" if failed else "") + "."
         notes = []
@@ -372,7 +373,7 @@ class Engine:
         return msg
 
     def find_misses(self, job: dict) -> str:
-        """Watch the film for shots, take out the ones that went in, and cut a clip of each miss."""
+        """Watch the film for shots, take out the ones that went in, cut a clip of each miss and read who shot it."""
         film = self._film(job)
         if not film:
             return "Game has no Mac film linked."
@@ -393,9 +394,10 @@ class Engine:
         pieces = [{"start": m * PIECE_S, "dur": PIECE_S, "out": str(work / f"{key}-{m}.json")} for m in minutes]
         log.info("Watching %d minutes of %s for missed shots", len(pieces), src.name)
         looks = [m.t for m in makes[:: max(1, len(makes) // 12)]][:12]
-        task = {"film": str(src), "duration": f.get("duration_s"), "scoreboard": game.get("scoreboard"), "looks": looks, "pieces": pieces}
+        task = {"film": str(src), "duration": f.get("duration_s"), "scoreboard": game.get("scoreboard"), "looks": looks,
+                "makes": [m.t for m in makes], "pieces": pieces}
         outs = [Path(p["out"]) for p in pieces]
-        if not self._run_slow("shots", task, work, job, outs, share=0.9):
+        if not self._run_slow("shots", task, work, job, outs, share=0.6):
             done = sum(p.exists() for p in outs)
             raise RuntimeError(f"Watching the film stopped after {done} of {len(outs)} minutes. "
                                f"Press Find missed shots again to carry on; see the engine log on {self.cfg.host}.")
@@ -419,9 +421,10 @@ class Engine:
         rows = [miss_event(game["id"], s) for s in misses if not any(abs(float(e["t_event_s"]) - s.t) < 1.5 for e in touched)]
         for i in range(0, len(rows), 100):
             self.db.table("events").insert(rows[i:i + 100]).execute()
-        self.cut_clips(job, film=film, progress_from=0.9)
+        self.cut_clips(job, film=film, progress_from=0.6, progress_to=0.7)
         if game.get("film_message"):  # what the made baskets job said; cutting clears it
             self.db.table("games").update({"film_message": game["film_message"]}).eq("id", game["id"]).execute()
+        shooters = self._read_shooters(job, game, src, makes, work)
         shutil.rmtree(work, ignore_errors=True)
 
         fg = sum(s.kind == "fg" for s in misses)
@@ -435,8 +438,52 @@ class Engine:
             msg += f" These are only {who}'s: the other team's score is cut off in this film."
         elif not sided:
             msg += " The film didn't show which team shot at which hoop, so pick the team on each one."
+        msg += shooters
         log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
         return msg
+
+    def _read_shooters(self, job: dict, game: dict, src: Path, makes: list[Make], work: Path) -> str:
+        """Read who took each missed shot. Always a suggestion for the coach to tap: on the first film it was
+        checked on, 28 of its 33 strongest reads were right. The misses are saved by now, so a problem here
+        must not fail the job."""
+        todo = (self.db.table("events").select("id, side, t_event_s, extra").eq("game_id", game["id"])
+                .eq("source", "auto").eq("type", "missed_fg").is_("confirmed_at", "null").order("t_event_s").execute().data)
+        todo = [e for e in todo if e["side"] in ("us", "opp") and e["t_event_s"] is not None
+                and not (e["extra"] or {}).get("rejected") and (e["extra"] or {}).get("film_reader") != READER]
+        if not todo:
+            return ""
+        # Named by film second, because a restart gives the misses new ids
+        outs = {e["id"]: work / f"shooter-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
+        try:
+            coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
+            task = {"film": str(src), "makes": [m.t for m in makes], "baskets": [
+                {"t": float(e["t_event_s"]), "miss": True, "out": str(outs[e["id"]])} for e in todo]}
+            log.info("Reading the shooter on %d missed shots", len(todo))
+            files = list(outs.values())
+            if not self._run_slow("scorers", {**task, "coreml": coreml}, work, job, files, share=0.3, start=0.7) and coreml:
+                self._run_slow("scorers", {**task, "coreml": False}, work, job, files, share=0.3, start=0.7)
+            reads = {i: json.loads(p.read_text()) for i, p in outs.items() if p.exists()}
+            white = white_side([(e["side"], reads[e["id"]]) for e in todo if e["id"] in reads],
+                               "opp" if game.get("location") == "away" else "us")
+            rosters, named = self._rosters(game), 0
+            for e in todo:
+                if e["id"] not in reads:
+                    continue
+                who, _ = pick_number(reads[e["id"]]["white" if white == e["side"] else "dark"], rosters.get(e["side"]))
+                # The coach may have been working on these meanwhile: take the event as it is now
+                fresh = self.db.table("events").select("extra, side, confirmed_at").eq("id", e["id"]).execute().data
+                if not fresh or fresh[0]["confirmed_at"] or fresh[0]["side"] != e["side"]:
+                    continue
+                extra = {k: v for k, v in (fresh[0]["extra"] or {}).items() if k not in ("film_jersey", "film_sure")}
+                extra["film_reader"] = READER
+                if who:
+                    extra.update(film_jersey=who, film_sure=False)
+                    named += 1
+                self.db.table("events").update({"extra": extra}).eq("id", e["id"]).is_("confirmed_at", "null").execute()
+            return f" Suggested a shooter on {named} of them."
+        except Exception as e:  # noqa: BLE001
+            log.warning("Couldn't read the shooters: %s", e)
+            return " The shooters couldn't be read this time."
 
     def _rosters(self, game: dict) -> dict[str, set[str]]:
         """Jersey numbers for each side that has a real list of players: this game's box score, or for the
@@ -476,7 +523,8 @@ class Engine:
         saved.write_text(json.dumps({"coreml": use, "version": __version__}))
         return use
 
-    def _run_slow(self, module: str, task: dict, work: Path, job: dict, outs: list[Path], share: float = 1.0) -> bool:
+    def _run_slow(self, module: str, task: dict, work: Path, job: dict, outs: list[Path], share: float = 1.0,
+                  start: float = 0.0) -> bool:
         """Run a slow reader in its own process, and keep doing the quick jobs meanwhile."""
         spec = work / "read.task"
         spec.write_text(json.dumps(task))
@@ -487,7 +535,7 @@ class Engine:
                 time.sleep(self.cfg.poll_seconds)
                 done = sum(p.exists() for p in outs)
                 if done != shown:
-                    self.set_progress(job, share * done / len(outs))
+                    self.set_progress(job, start + share * done / len(outs))
                     shown = done
                 try:
                     self.heartbeat()

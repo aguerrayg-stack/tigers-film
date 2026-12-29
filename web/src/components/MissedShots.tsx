@@ -80,7 +80,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
         <p className="muted">
           {events.length ? <>The clips are on the <Link className="underline hover:text-white" href={`/games/${game.id}?tab=film&show=misses`}>Film tab</Link>, under Missed.</>
             : !hasMakes ? "Find the made baskets first. Missed shots are the shots the scoreboard didn't count."
-            : "Your Mac watches both hoops and clips every shot that didn't go in. It takes about as long as the film itself."}
+            : "Your Mac watches both hoops and clips every shot that didn't go in. Then it reads who took each one, for you to check. It takes a bit longer than the film itself."}
         </p>
         {isCoach && hasMakes && (
           <button className={events.length ? "btn-ghost" : "btn"} disabled={busy || running || game.film_source !== "mac"} onClick={findMisses}>
@@ -234,8 +234,17 @@ function Shooter({ e, scorers, busy, names, onPick, onSide, onReject }: {
   const options = picked && !side.some((s) => s.key === picked) && e.side && e.jersey_read ? [...side, scorerByNumber(e.side, e.jersey_read)] : side;
   const chosen = options.find((s) => s.key === picked || (picked && s.jersey === e.jersey_read))?.key ?? "";
   const other = e.side === "us" ? "opp" : "us";
+  // The Mac's guess from the jersey, until a shooter is picked
+  const read = !picked && e.side ? e.extra?.film_jersey : undefined;
+  const guess = read && e.side ? side.find((s) => s.jersey === read) ?? scorerByNumber(e.side, read) : null;
   return (
     <div className="space-y-2">
+      {guess && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button className="btn" disabled={busy} onClick={() => onPick(e, guess)}>Yes, {guess.label}</button>
+          <span className="text-xs text-white/60">Best guess from the film. Check the clip.</span>
+        </div>
+      )}
       {e.side && (
         <div className="flex gap-2 group-data-[big]:lg:flex-wrap">
           {options.length > 0 && (
