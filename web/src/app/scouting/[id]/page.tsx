@@ -6,6 +6,9 @@ import { habits, loadClipTags } from "@/lib/clipTags";
 import { isScouting, loadGames } from "@/lib/games";
 import { fmtDate } from "@/lib/season";
 import { theirResult } from "@/components/GameCard";
+import GameVisuals from "@/components/GameVisuals";
+import ZoneBoard from "@/components/ZoneBoard";
+import { loadScoutStats } from "@/lib/scoutStats";
 import PlayerCard from "@/components/PlayerCard";
 
 export const metadata = { title: "Scouting" };
@@ -22,7 +25,8 @@ export default async function ScoutedGame({ params, searchParams }: PageProps<"/
   if (!t && !isScouting(g)) notFound();
   const theirs = games.filter((x) => t?.games.includes(x.id)), all = every && theirs.length > 1;
   const show = t && (all ? t : inGame(t, id));
-  const tags = await loadClipTags(supabase, show?.games ?? []);
+  const inView = all ? theirs : [g];
+  const [tags, stats] = await Promise.all([loadClipTags(supabase, show?.games ?? []), loadScoutStats(supabase, inView)]);
   const against = (x: typeof g) => (isScouting(x) ? x.other_team || "other team" : team.short_name || team.name);
   const film = isScouting(g) ? `/scouting/${id}/film` : `/games/${id}`;
   const left = show ? [...show.toCheck.values()].reduce((a, b) => a + b, 0) : 0;
@@ -65,6 +69,16 @@ export default async function ScoutedGame({ params, searchParams }: PageProps<"/
         </p>
       )) : !show?.players.length && (
         <p className="rounded-2xl bg-panel p-4 text-sm text-white/70">No baskets from this film yet. <Link href={`${film}?tab=setup`} className="font-semibold text-accent hover:underline">Go to Setup</Link></p>
+      )}
+      {stats.scores.some((s) => s.side === "opp") && (
+        <div className="space-y-4 pt-2">
+          <GameVisuals scores={stats.scores} names={{ opp: g.opponent, us: all ? "Opponents" : against(g) }} lead="opp" flow={false} both={false}
+            court={stats.shots.length > 0 && (
+              <ZoneBoard shots={stats.shots} makesOnly={stats.makesOnly}
+                note={stats.noZone > 0 ? `${stats.made - stats.noZone} of ${stats.made} made baskets have a zone. Pick the rest while you tag.` : undefined} />
+            )} />
+          {!stats.shots.length && <p className="rounded-2xl bg-panel p-4 text-sm text-white/70">Want their shot zones here? <Link href={film} className="font-semibold text-accent hover:underline">Open the film</Link> and pick a zone for each basket.</p>}
+        </div>
       )}
     </div>
   );

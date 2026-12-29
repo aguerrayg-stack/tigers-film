@@ -8,6 +8,8 @@ import FilmPanel from "@/components/FilmPanel";
 import TallyImport from "@/components/TallyImport";
 import BoxScore, { TeamCompare } from "@/components/BoxScore";
 import ClipBoard from "@/components/ClipBoard";
+import GameVisuals from "@/components/GameVisuals";
+import { scoresOf } from "@/lib/gameStats";
 import Lineups from "@/components/Lineups";
 import { fmtDate } from "@/lib/season";
 import { fillPeriods } from "@/lib/scorers";
@@ -144,6 +146,7 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
 
       {tab === "stats" && (
         <div className="mx-auto max-w-6xl space-y-4">
+          <GameVisuals scores={scoresOf(g, auto, basketProps.plays).scores} names={{ us: ourName, opp: g.opponent }} lead={scouting ? "opp" : "us"} />
           {hasTally && <TeamCompare stats={lines} ourName={ourName} opponent={g.opponent} />}
           {(hasTally || !scouting) && <BoxScore game={g} stats={lines} />}
           <PlayTypes game={g} events={auto} plays={basketProps.plays} tagRows={basketProps.tagRows} teamTags={teamTags} ourName={ourName} isCoach={isCoach} />

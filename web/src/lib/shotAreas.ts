@@ -1,22 +1,11 @@
-import { COURT, FINE_LABEL, ZONES, fineZonesOfShots, zoneOf, type FineZone, type LocShot, type MA, type ZoneTotals } from "./shots";
+import { ZONES, type LocShot, type MA, type ZoneTotals } from "./shots";
+import { zoneIdOf, type ZoneId } from "./zones";
 
-/** The court cut into the spots a coach talks about. Left and right are as you face the basket. */
-export type Area = "rim" | "paint" | "midL" | "midC" | "midR" | "cornerL" | "cornerR" | "wingL" | "wingR" | "top";
-
-export function areaOf(s: Pick<LocShot, "x" | "y" | "zone">): Area {
-  const x = Number(s.x), y = Number(s.y), z = s.zone ?? zoneOf(x, y);
-  if (z === "rim" || z === "paint") return z;
-  if (z === "top3") return "top";
-  if (z === "corner3") return x < 0 ? "cornerL" : "cornerR";
-  if (z === "wing3") return x < 0 ? "wingL" : "wingR";
-  if (Math.abs(x) <= COURT.laneHalfWidth) return "midC";
-  return x < 0 ? "midL" : "midR";
-}
-
+/** Made-attempted in each of the 14 zones. */
 export function areasOfShots(shots: LocShot[]) {
-  const out = new Map<Area, MA>();
+  const out = new Map<ZoneId, MA>();
   for (const s of shots) {
-    const k = areaOf(s), a = out.get(k) ?? { m: 0, a: 0 };
+    const k = zoneIdOf(s), a = out.get(k) ?? { m: 0, a: 0 };
     a.a++; if (s.made) a.m++;
     out.set(k, a);
   }
@@ -26,21 +15,26 @@ export function areasOfShots(shots: LocShot[]) {
 export const pps = (x: MA, points: number) => (x.a ? (x.m * points) / x.a : null);
 
 export type Spot = MA & { key: string; label: string; points: number; pps: number };
-const FINE: FineZone[] = ["rim", "paint", "midrange", "corner3", "wing3", "top3"];
+/** Both sides of the floor together. */
+const ROWS: [string, string, ZoneId[], number][] = [
+  ["rim", "At the basket", ["paint_top_left", "paint_top_right"], 2], ["paint", "Rest of the paint", ["paint_low_left", "paint_low_right"], 2],
+  ["baseline", "Baseline", ["baseline_left", "baseline_right"], 2], ["wing", "Elbows and wings", ["wing_mid_left", "wing_mid_right"], 2], ["key", "Top of the key", ["top_key"], 2],
+  ["corner3", "Corner 3", ["corner3_left", "corner3_right"], 3], ["wing3", "Wing 3", ["wing3_left", "wing3_right"], 3], ["top3", "Top 3", ["top3"], 3],
+];
 
-/** Made-attempted by spot, both sides of the floor together. Only the three Tally zones when no shot has a spot. */
+/** Made-attempted by spot. Only the three Tally zones when no shot has a spot. */
 export function spotsOf(zones: ZoneTotals, shots: LocShot[]): Spot[] {
   const row = (key: string, label: string, x: MA, points: number): Spot => ({ ...x, key, label, points, pps: pps(x, points) ?? 0 });
   if (!shots.length) {
     const name = { rim: "Rim and paint", mid: "Midrange", three: "Threes" };
     return ZONES.map((z) => row(z, name[z], zones[z], z === "three" ? 3 : 2)).filter((s) => s.a);
   }
-  const f = fineZonesOfShots(shots);
-  return FINE.map((z) => row(z, z === "paint" ? "Paint, not at the rim" : FINE_LABEL[z], f[z], z.endsWith("3") ? 3 : 2)).filter((s) => s.a);
+  const by = areasOfShots(shots);
+  return ROWS.map(([key, label, ids, points]) => row(key, label, ids.reduce((n, id) => ({ m: n.m + (by.get(id)?.m ?? 0), a: n.a + (by.get(id)?.a ?? 0) }), { m: 0, a: 0 }), points)).filter((s) => s.a);
 }
 
 const WHERE: Record<string, string> = {
-  rim: "at the rim", paint: "in the paint away from the rim", midrange: "midrange", mid: "midrange",
+  rim: "at the basket", paint: "in the paint away from the basket", mid: "midrange", baseline: "baseline twos", wing: "twos from the elbows and wings", key: "top of the key",
   corner3: "corner threes", wing3: "wing threes", top3: "threes from the top", three: "threes",
 };
 

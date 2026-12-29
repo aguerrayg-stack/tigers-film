@@ -9,8 +9,7 @@ export default async function GameShotsSection({ supabase, game, stats, ourName,
   supabase: SupabaseClient; game: Game; stats: StatLine[]; ourName: string; isCoach: boolean;
 }) {
   const [{ data: events }, { data: located }] = await Promise.all([
-    supabase.from("events").select("*").eq("game_id", game.id).in("type", ["made_fg", "ft_made"])
-      .not("confirmed_at", "is", null).order("t_start_s"),
+    supabase.from("events").select("*").eq("game_id", game.id).in("type", ["made_fg", "ft_made", "missed_fg"]).order("t_start_s"),
     // Located attempts; empty (not an error page) until the shots migration has been run.
     supabase.from("shots").select("*").eq("game_id", game.id).order("period").order("clock_s", { ascending: false }),
   ]);

@@ -14,6 +14,7 @@ import ClipPlayer from "./ClipPlayer";
 import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
 import TagBar from "./TagBar";
+import ZonePicker, { zoneChange, zoneOfClip } from "./ZonePicker";
 import Watch, { canWatch } from "./Watch";
 
 type Filter = "us" | "opp" | "all" | "ft" | "removed";
@@ -207,6 +208,10 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
             {isCoach && (current.extra?.rejected
               ? <button className="btn-ghost" disabled={busy} onClick={() => putBack(current)}>Put back</button>
               : <Shooter key={`${current.id}:${current.side}`} e={current} scorers={scorers} busy={busy} onPick={setShooter} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />)}
+            {isCoach && !current.extra?.rejected && !isFt(current) && (
+              <ZonePicker key={`${current.id} zone`} value={zoneOfClip(current)}
+                onPick={(z) => { const c = zoneChange(z); void save(current, { ...c.cols, extra: { ...(current.extra ?? {}), ...c.extra } }, "zone"); }} />
+            )}
             </div>
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />

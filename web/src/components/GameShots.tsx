@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { scorerKey } from "@/lib/scorers";
 import { fmtTime } from "@/lib/season";
-import { filmShots, teamZones, zoneOf, zonesOfLine, zonesOfShots, type FilmShot, type LocShot } from "@/lib/shots";
+import { filmZoneShots, zoneCoverage } from "@/lib/filmZones";
+import { FINE_LABEL, filmShots, teamZones, zoneOf, zonesOfLine, zonesOfShots, type FilmShot, type LocShot } from "@/lib/shots";
 import type { ClipEvent, Game, StatLine } from "@/lib/types";
 import ShotChart, { SpotBars } from "./ShotChart";
 import ClipPlayer from "./ClipPlayer";
@@ -22,14 +23,14 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
   hudl?: LocShot[];
 }) {
   const router = useRouter();
-  const [who, setWho] = useState("team:us");
+  const [who, setWho] = useState(game.kind === "scouting" ? "team:opp" : "team:us");
   const [source, setSource] = useState<"tally" | "hudl">("tally");
   const [sel, setSel] = useState<string | null>(null);
   const [placing, setPlacing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const shots = useMemo(() => filmShots(events), [events]);
+  const shots = useMemo(() => filmShots(events.filter((e) => e.type !== "missed_fg")), [events]);
   const people: Who[] = useMemo(() => {
     const list: Who[] = [{ key: "team:us", side: "us", label: ourName }, { key: "team:opp", side: "opp", label: game.opponent }];
     for (const l of stats) {
@@ -37,13 +38,13 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
       list.push({ key: scorerKey(l), side: l.side, label: `#${l.jersey_number} ${l.name ?? ""}`.trim(), line: l, jersey: l.jersey_number });
     }
     // Players who only show up in the located shots (no box score line for them).
-    for (const s of [...located, ...hudl]) {
+    for (const s of [...located, ...hudl, ...filmZoneShots(events, "us"), ...filmZoneShots(events, "opp")]) {
       if (!s.jersey || list.some((p) => p.side === s.side && p.jersey === s.jersey)) continue;
       list.push({ key: `${s.side}:${s.jersey}:${(s.player_name ?? "").toLowerCase()}`, side: s.side, label: `#${s.jersey} ${s.player_name ?? ""}`.trim(), jersey: s.jersey });
     }
     const num = (p: Who) => (p.key.startsWith("team:") ? -1 : Number(p.jersey) || 0);
     return list.sort((a, b) => num(a) - num(b));
-  }, [stats, located, hudl, ourName, game.opponent]);
+  }, [stats, located, hudl, events, ourName, game.opponent]);
   const current = people.find((p) => p.key === who) ?? people[0];
 
   const isTeam = current.key.startsWith("team:");
@@ -55,8 +56,12 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
   const pick = (list: LocShot[]) => list.filter((s) => s.side === current.side && (isTeam || s.jersey === current.jersey));
   const hudlSpots = useHudl ? pick(hudl) : [];
   const spots = useHudl ? [] : pick(located);
-  const counted = useHudl ? hudlSpots : spots;
-  const { zones, unknown2a } = useHudl || spots.length
+  // Nothing placed for this team: use the zones the coach picked on the film.
+  const fromFilm = !sideTally && !sideHudl ? pick(filmZoneShots(events, current.side)) : [];
+  const cover = zoneCoverage(events, current.side);
+  const byFilm = fromFilm.length > 0, makesOnly = byFilm && !cover.percentOk;
+  const counted = useHudl ? hudlSpots : byFilm ? fromFilm.filter((s) => !makesOnly || s.made) : spots;
+  const { zones, unknown2a } = useHudl || byFilm || spots.length
     ? { zones: zonesOfShots(counted), unknown2a: 0 }
     : !current.line && !isTeam
     ? { zones: zonesOfShots([]), unknown2a: 0 }
@@ -78,7 +83,7 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
       setMsg(`That spot is ${threeOnCourt ? "behind" : "inside"} the 3-point line but this basket was a ${selected.points}. Saved anyway; check it.`);
     }
     const { error } = await createClient().from("events").update({
-      shot_x: x, shot_y: y, zone: fine, extra: { ...(ev?.extra ?? {}), shot_spot_by: "coach" },
+      shot_x: x, shot_y: y, zone: fine, extra: { ...(ev?.extra ?? {}), shot_zone: undefined, shot_spot_by: "coach" },
     }).eq("id", selected.id);
     setBusy(false);
     if (error) return setMsg(error.message);
@@ -91,7 +96,8 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
 
   async function clearSpot(s: FilmShot) {
     setBusy(true);
-    const { error } = await createClient().from("events").update({ shot_x: null, shot_y: null, zone: null }).eq("id", s.id);
+    const ev = events.find((e) => e.id === s.id);
+    const { error } = await createClient().from("events").update({ shot_x: null, shot_y: null, zone: null, extra: { ...(ev?.extra ?? {}), shot_zone: undefined, shot_spot_by: undefined } }).eq("id", s.id);
     setBusy(false);
     if (error) setMsg(error.message);
     router.refresh();
@@ -104,8 +110,8 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
     </button>
   );
 
-  if (!stats.length && !located.length && !hudl.length) {
-    return <section className="card"><p className="muted">Import this game&apos;s Tiger Tally file first. The shot chart is built from its rim, mid and 3-point numbers.</p></section>;
+  if (!stats.length && !located.length && !hudl.length && !events.length) {
+    return <section className="card"><p className="muted">No shots yet. Add a Tiger Tally file on the Setup tab, or find the made baskets on film and pick a zone for each one.</p></section>;
   }
 
   return (
@@ -129,9 +135,9 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section className="min-w-0 space-y-4">
-          <ShotChart title={current.label} zones={zones} unknown2a={unknown2a} shots={mine} attempts={spots} zoneShots={counted}
+          <ShotChart title={current.label} zones={zones} unknown2a={unknown2a} shots={mine} attempts={spots} zoneShots={counted} makesOnly={makesOnly}
             placing={placing} onPlace={place} selected={sel} onSelect={(id) => setSel(id || null)} />
-          <div className="rounded-2xl bg-panel p-4"><SpotBars zones={zones} shots={counted} /></div>
+          {!makesOnly && <div className="rounded-2xl bg-panel p-4"><SpotBars zones={zones} shots={counted} /></div>}
         </section>
 
         <section className="card space-y-3">
@@ -149,9 +155,14 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
           <div>
             <h2 className="font-semibold">Made baskets on film</h2>
             <p className="muted">
+              {sideTally || sideHudl || stats.some((l) => l.side === current.side) ? <>
               {mine.length} of {tallyMakes} made field goals in the Tally are confirmed on film
-              {mine.length ? `, ${mine.filter((s) => s.x != null).length} placed on the court` : ""}.
+              {mine.length ? `, ${mine.filter((s) => s.fine).length} with a zone` : ""}.
               {mine.length < tallyMakes && " Confirm more on the Film tab."}
+              </> : <>
+              {cover.makesPlaced} of {current.side === "us" ? ourName : game.opponent}&apos;s {cover.makes} made baskets have a zone{cover.misses > 0 && `, and ${cover.missesPlaced} of ${cover.misses} misses`}. Pick zones on the Film tab while you tag.
+              {makesOnly && " Shooting percentages show once the misses have zones too."}
+              </>}
             </p>
           </div>
           {selectedEvent && <ClipPlayer event={selectedEvent} film={game} autoPlay />}
@@ -173,7 +184,7 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
                   <span className="w-28 whitespace-nowrap font-mono text-white/60" title="Time in the film">{s.period ? `Q${s.period} · ` : ""}{fmtTime(s.t)}</span>
                   <span className="flex-1">{s.label}</span>
                   <span className="font-mono">+{s.points}</span>
-                  <span className={`w-20 text-right text-xs ${s.x != null ? "text-accent" : "text-white/50"}`}>{s.x != null ? s.fine : "no spot"}</span>
+                  <span className={`w-20 text-right text-xs ${s.fine ? "text-accent" : "text-white/50"}`}>{s.fine ? FINE_LABEL[s.fine] : "no zone"}</span>
                 </button>
               </li>
             ))}

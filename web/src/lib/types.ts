@@ -13,7 +13,7 @@ export type ClipEvent = {
   t_start_s: number; t_event_s: number | null; t_end_s: number;
   period: number | null; side: "us" | "opp" | null; jersey_read: string | null; points: number | null; game_clock?: string | null;
   source: string; clip_path: string | null; clip_status: string; player_id: string | null;
-  confidence?: number | null; confirmed_at?: string | null; extra?: EventExtra | null;
+  confidence?: number | null; confirmed_at?: string | null; shot_x?: number | null; shot_y?: number | null; zone?: string | null; extra?: EventExtra | null;
 };
 
 /** Facts the engine and the confirm screen keep on an event. */
@@ -32,6 +32,8 @@ export type EventExtra = {
   play?: Play; ft_pair?: boolean;
   /** Who made the pass, or "none" when the coach looked and there was no assist. */
   assist?: { jersey: string; label: string } | "none";
+  /** Court zone the coach picked for the shot (lib/zones.ts). shot_x and shot_y are then only the middle of that zone, not a real spot. */
+  shot_zone?: string; shot_spot_by?: string;
   /** Coach said this clip is not a basket. Kept so it can be put back. */
   rejected?: boolean;
   /** Missed shots: free throws came right after, so there was probably a foul on it. */
