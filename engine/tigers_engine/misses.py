@@ -38,6 +38,7 @@ class Shot:
     side: str | None = None
     made: bool = False
     make: int | None = None  # which made basket it was
+    rebound: str | None = None  # after a miss, "off" or "def" when the film makes it plain
     fouled: bool = False     # free throws followed, so it probably isn't a missed shot on the stat sheet
     clock: float | None = None
     period: int | None = None
@@ -418,6 +419,42 @@ def sort_shots(shots: list[Shot], clock: list, makes: list[Make]) -> tuple[list[
         after = next((run for d in range(6, 13, 2) if (run := clock_running(clock, times, s.t + d)) is not None), None)
         s.fouled = bool(line) and after is False
     return game, ends is not None
+
+
+# ---------- rebounds ----------
+
+LOOK_S = 0.5       # the hoops are looked at this often after a miss
+AGAIN_S = 7.0      # another shot at the same hoop this soon: the offense kept the ball
+SHOT_BACK_S = 12.0  # a shot at the other hoop this soon: the defense got it
+RUN_S = 6.5        # the film gets to the other hoop this soon: the defense got it and ran
+WALK_S, LEFT_S = 14.0, 8.5  # or it gets there later, but had left the first hoop by then
+
+
+def find_rebounds(shots: list[Shot], film: Film, missed: list[Shot]) -> None:
+    """Whether the offense or the defense got the ball after each miss, from what happens at the hoops
+    next. `shots` is every shot found, not only the live ones. When neither is plain (the camera stays
+    put after a foul or a ball out of bounds, or the film stops) it stays None."""
+    order = sorted(shots, key=lambda s: s.t)
+    for s in missed:
+        s.rebound = None
+        after = next((o for o in order if o.t - s.t > 1), None)
+        wait = after.t - s.t if after else 99.0
+        there, last_here, row = None, 0.0, 0
+        for k in np.arange(1, 22, LOOK_S):
+            f = int((s.t + k) * FPS)
+            xs = [film.rims[i][0] for i in range(f, f + round(LOOK_S * FPS)) if i in film.rims]
+            hoop = None if len(xs) < 5 else "L" if np.median(xs) < 960 else "R"
+            row = row + 1 if hoop and hoop != s.hoop else 0
+            if row == 2:  # one look can be a stray find
+                there = k - LOOK_S
+                break
+            if hoop == s.hoop:
+                last_here = float(k)
+        if after and after.hoop == s.hoop and wait <= AGAIN_S and (there is None or wait < there + 1):
+            s.rebound = "off"
+        elif (there is not None and (there <= RUN_S or (there <= WALK_S and last_here <= LEFT_S))) or (
+                after and after.hoop != s.hoop and wait <= SHOT_BACK_S):
+            s.rebound = "def"
 
 
 def clock_text(c: float | None) -> str | None:

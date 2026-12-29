@@ -36,6 +36,8 @@ export type EventExtra = {
   rejected?: boolean;
   /** Missed shots: free throws came right after, so there was probably a foul on it. */
   fouled?: boolean;
+  /** Missed shots: which team the film shows getting the rebound, when it is plain, and what the coach said. */
+  film_rebound?: "off" | "def"; rebound?: { kind: "off" | "def" | "none"; jersey?: string; label?: string };
 };
 
 export type EngineJob = { id: string; kind: string; status: string; progress: number; message: string | null; created_at: string };
