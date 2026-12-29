@@ -6,7 +6,8 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   { href: "/", label: "Home", short: "Home", icon: "M4 11 12 4l8 7v9h-5v-6H9v6H4z", match: (p: string) => p === "/" },
   { href: "/games", label: "Games", short: "Games", icon: "M4 5h16v14H4zM10 9v6l5-3z", match: (p: string) => p.startsWith("/games") || p.startsWith("/import") },
-  { href: "/playlists", label: "Playlists", short: "Playlists", icon: "M4 6h16M4 12h9M4 18h9M16 11.5v7l5-3.5z", match: (p: string) => p.startsWith("/playlists") },
+  { href: "/scouting", label: "Scouting", short: "Scouting", icon: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", match: (p: string) => p.startsWith("/scouting") || p.startsWith("/playlists/scouting") },
+  { href: "/playlists", label: "Playlists", short: "Playlists", icon: "M4 6h16M4 12h9M4 18h9M16 11.5v7l5-3.5z", match: (p: string) => p.startsWith("/playlists") && !p.startsWith("/playlists/scouting") },
   { href: "/shots", label: "Shot charts", short: "Shots", icon: "M4 5h16v14H4zM9 5v6h6V5M6 5c0 13 12 13 12 0", match: (p: string) => p.startsWith("/shots") },
   { href: "/roster", label: "Roster", short: "Roster", icon: "M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20c0-8 14-8 14 0", match: (p: string) => p.startsWith("/roster") },
 ];

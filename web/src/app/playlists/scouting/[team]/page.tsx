@@ -1,7 +1,8 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { io } from "next/cache";
 import { getSession } from "@/lib/supabase/server";
-import { gameAgainst, loadBaskets, opponentRosters, scoutHref, scoutedTeams } from "@/lib/baskets";
+import { gameAgainst, inGame, loadBaskets, opponentRosters, scoutHref, scoutedTeams } from "@/lib/baskets";
 import { loadTags } from "@/lib/clipTags";
 import { currentSeason } from "@/lib/games";
 import { loadScoutReports, reportFolder } from "@/lib/scoutReports";
@@ -14,28 +15,32 @@ export const metadata = { title: "Scouting playlist" };
 
 /** A scouted team's made baskets from every game with film of them: the whole team, or one player. And the scouting report on them. */
 export default async function ScoutingPlaylist({ params, searchParams }: PageProps<"/playlists/scouting/[team]">) {
-  const name = decodeURIComponent((await params).team), { player, view } = await searchParams;
+  const name = decodeURIComponent((await params).team), { player, view, game } = await searchParams;
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
   await io(); // the season depends on today's date
   const baskets = await loadBaskets(supabase, team.id);
-  // The same season the Playlists page shows.
-  const season = currentSeason(baskets.filter((e) => e.games.kind !== "scouting").map((e) => e.games));
+  // A game asked for brings its own season; otherwise this one.
+  const asked = typeof game === "string" ? baskets.find((e) => e.game_id === game)?.games : undefined;
+  const season = asked?.season ?? currentSeason(baskets.filter((e) => e.games.kind !== "scouting").map((e) => e.games));
   const t = scoutedTeams(baskets, season, await opponentRosters(supabase, team.id, season)).find((x) => x.name === name);
-  const p = t?.players.find((x) => x.jersey === player);
-  if (!t || (player && !p)) notFound();
+  const only = typeof game === "string" && t?.games.includes(game) ? game : undefined;
+  const seen = t && only ? inGame(t, only) : t;
+  const p = seen?.players.find((x) => x.jersey === player);
+  if (!t || !seen || (player && !p)) notFound();
   const isCoach = role === "coach", report = view === "report" && !p;
-  const list = report ? [] : p?.baskets ?? t.baskets;
+  const list = report ? [] : p?.baskets ?? seen.baskets;
   const theirs = new Set(t.baskets.map((e) => e.id));
   const [{ labels: tags, tally }, reports] = await Promise.all([loadTags(supabase, (isCoach ? t.baskets : list).map((e) => e.game_id)), report ? loadScoutReports(supabase, team.id, t.name, isCoach) : {}]);
   const us = team.short_name || team.name;
   return (
     <div data-wide className="space-y-3 pt-4">
-      <ScoutHead team={t} at={report ? "report" : p ?? "all"} back={{ href: "/playlists?show=scout", label: "Back to playlists" }}
-        links={{ report: `${scoutHref(t.name)}?view=report`, all: scoutHref(t.name), player: (j) => scoutHref(t.name, j) }}>
+      <ScoutHead team={seen} at={report ? "report" : p ?? "all"} back={{ href: `/scouting/${only ?? t.games[0]}${only || t.games.length < 2 ? "" : "?games=all"}`, label: "Back to their players" }}
+        links={{ report: `${scoutHref(t.name)}?view=report`, all: scoutHref(t.name, undefined, only), player: (j) => scoutHref(t.name, j, only) }}>
+        {only && !report && <span className="text-sm text-white/60">vs {gameAgainst(asked!, us)}{t.games.length > 1 && <>, <Link href={scoutHref(t.name, p?.jersey)} className="text-accent hover:underline">see all {t.games.length} games</Link></>}</span>}
         {isCoach && <ShareScout teamId={team.id} opponent={t.name} season={season} tallyTags={tally.filter((r) => theirs.has(r.event_id))} eventIds={[...theirs]} />}
       </ScoutHead>
-      {report ? <ScoutReport folder={reportFolder(team.id, t.name)} reports={reports} isCoach={isCoach} /> : <PlaylistPlayer key={p?.jersey ?? "all"} filters names={!p} tags={tags} isCoach={false}
+      {report ? <ScoutReport folder={reportFolder(team.id, t.name)} reports={reports} isCoach={isCoach} /> : <PlaylistPlayer key={`${p?.jersey ?? "all"} ${only ?? ""}`} filters names={!p} tags={tags} isCoach={false}
         items={list.map((e) => ({ id: e.id, note: null, events: { ...e, games: { ...e.games, opponent: gameAgainst(e.games, us) } } }))} />}
     </div>
   );

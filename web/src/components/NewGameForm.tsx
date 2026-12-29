@@ -5,8 +5,8 @@ import { createGame } from "@/app/actions";
 import TodayInput from "./TodayInput";
 
 /** One of our games, or scouting film of two other teams. */
-export default function NewGameForm() {
-  const [kind, setKind] = useState("game");
+export default function NewGameForm({ start = "game" }: { start?: "game" | "scouting" }) {
+  const [kind, setKind] = useState<string>(start);
   const [scouted, setScouted] = useState("");
   const scouting = kind === "scouting";
   const them = scouted.trim() || "that team";
