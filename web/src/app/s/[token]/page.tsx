@@ -7,8 +7,10 @@ import { loadScoutReports, REPORT_BUCKET, reportFolder } from "@/lib/scoutReport
 import { codesIn } from "@/lib/shareCode";
 import { gameStills } from "@/lib/stills";
 import { filmLinks, loadShared } from "@/lib/sharedScout";
+import type { Game } from "@/lib/types";
 import ClipLinks from "@/components/ClipLinks";
 import PlayerCard from "@/components/PlayerCard";
+import PlayTypes from "@/components/PlayTypes";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
 import SeveralTeams from "@/components/SeveralTeams";
 import ScoutHead from "@/components/ScoutHead";
@@ -42,10 +44,10 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
   if (!shared) {
     return <LinkOff />;
   }
-  const { supabase, team: t, tags, us, teamId } = shared;
+  const { supabase, team: t, tags, rows, us, teamId } = shared;
   const home = `/s/${token}`;
   const reports = await loadScoutReports(supabase, teamId, t.name, false);
-  const links = { report: reports.players ? `${home}?view=report` : null, all: `${home}?view=all`, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
+  const links = { report: reports.players ? `${home}?view=report` : null, stats: `${home}?view=stats`, all: `${home}?view=all`, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
   const back = { href: home, label: "Back to all players" };
   const p = t.players.find((x) => x.jersey === player);
 
@@ -55,6 +57,20 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
       <div data-wide className="space-y-3">
         <ScoutHead team={t} at="report" links={links} back={back} />
         <ScoutReport folder={reportFolder(teamId, t.name)} reports={reports} isCoach={false} url={data?.signedUrl} />
+      </div>
+    );
+  }
+  if (view === "stats") {
+    const events = t.baskets.map((e) => ({ ...e, title: `${e.extra?.scorer_label || `#${e.jersey_read}`} +${e.points}` }));
+    return (
+      <div data-wide className="space-y-3">
+        <ScoutHead team={t} at="stats" links={links} back={back} />
+        <ClipLinks links={await filmLinks(supabase, events)}>
+          <div className="mx-auto max-w-6xl">
+            <PlayTypes shared isCoach={false} events={events} plays={[]} tagRows={rows} teamTags={[]} ourName={us}
+              game={{ id: t.games[0], opponent: t.name, kind: "scouting", film_source: null, film_url: null } as Game} />
+          </div>
+        </ClipLinks>
       </div>
     );
   }
@@ -79,6 +95,7 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
         </div>
         <span className="flex flex-wrap gap-2 sm:ml-auto">
           {links.report && <Link href={links.report} className="btn-ghost">Scouting report</Link>}
+          <Link href={links.stats} className="btn-ghost">Stats</Link>
           <Link href={links.all} className="btn">Watch the whole team</Link>
         </span>
       </div>

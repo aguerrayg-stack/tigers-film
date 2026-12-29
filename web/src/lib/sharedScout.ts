@@ -26,7 +26,7 @@ export async function loadShared(code: string) {
   const tags: Record<string, string[]> = {};
   const byId = tagsByEvent(baskets, [], rows);
   for (const e of baskets) tags[e.id] = tagLabels(e, byId.get(e.id) ?? []);
-  return { supabase, team, tags, us: s.us, teamId: s.team_id };
+  return { supabase, team, tags, rows, us: s.us, teamId: s.team_id };
 }
 
 /** Ready-to-play links for some clips, by path. */
