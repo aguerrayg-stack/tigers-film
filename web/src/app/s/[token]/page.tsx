@@ -83,7 +83,7 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
         </span>
       </div>
       <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-        {t.players.map((x) => <li key={x.jersey}><PlayerCard p={x} href={links.player(x.jersey)} note={habits(x.baskets.map((e) => e.id), tags)} /></li>)}
+        {t.players.map((x) => <li key={x.jersey}><PlayerCard p={x} assists={t.players.some((y) => y.assists > 0)} href={links.player(x.jersey)} note={habits(x.baskets.map((e) => e.id), tags)} /></li>)}
       </ul>
     </div>
   );
