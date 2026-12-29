@@ -51,7 +51,8 @@ Opponent field goals named correctly: Weslaco High 24 of 30 (a game it had never
 - **Free throws**: the game clock is stopped while they are shot. When the clock can't be read, the ball's path from the line decides.
 - **Fouls**: a miss followed by a stopped clock and free throws at that hoop gets a note, because a fouled miss isn't a missed shot in the box score.
 - If one team's score is cut off in the film, only the misses of the team whose score shows are listed.
-- **Shooter**: read from the jersey as a suggestion the coach taps to keep. The coach can also pick one, change the team, or press **Not a missed shot**. Those stay as they are when the job runs again; so do tagged ones.
+- **Shooter**: read from the jersey as a suggestion. One tap on a number says who missed it, or the coach can change the team, or press **Not a missed shot**. Those stay as they are when the job runs again; so do tagged ones.
+- Every tap on a number is a training label for the jersey reader: it is saved with the film time, next to what the film read. `tigers-engine export-labels` writes them out.
 - **Rebounds**: the team, off or def, is filled in only when the film makes it plain: another shot at the same hoop within 7 seconds, or the camera going to the other end. The coach can change it, mark no rebound and add the player. If the game has a Tally that says something else, both answers show and the coach picks; neither one wins by itself. The rule can't tell when nobody got a rebound (a steal, out of bounds).
 - It watches a minute of film at a time and picks up where it left off after a restart.
 

@@ -11,6 +11,7 @@ import type { TagRow } from "@/lib/playTags";
 import { tagLabels } from "@/lib/clipTags";
 import { useTags } from "@/lib/useTags";
 import ClipPlayer from "./ClipPlayer";
+import JerseyChips, { CHIP, PLAIN } from "./JerseyChips";
 import ReboundPicker from "./ReboundPicker";
 import { canRebound, countRebounds, reboundOf, reboundsFromTally, tallyDiffers, type Rebound } from "@/lib/rebounds";
 import type { TallyEventRow } from "@/lib/tallyMatch";
@@ -46,7 +47,16 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
   const [undo, setUndo] = useState<Undo | null>(null);
   const [watching, setWatching] = useState(false);
   const { tags, custom, toggle, error: tagError } = useTags(events, NO_PLAYS, tagRows, teamTags);
-  const scorers = useMemo(() => scorersFrom(stats, game.opponent, oppRoster).filter((s) => s.jersey), [stats, game.opponent, oppRoster]);
+  // The rosters, plus any number the Tally or the coach has used in this game
+  const scorers = useMemo(() => {
+    const out = scorersFrom(stats, game.opponent, oppRoster).filter((s) => s.jersey);
+    const add = (side: "us" | "opp" | null, jersey: string | null | undefined, name?: string | null) => {
+      if (side && jersey && !out.some((s) => s.side === side && s.jersey === jersey)) out.push(scorerByNumber(side, jersey, name));
+    };
+    for (const p of plays) add(p.side, p.jersey, p.player_name);
+    for (const e of [...makes, ...events]) if (e.confirmed_at && !e.extra?.rejected) add(e.side, e.jersey_read);
+    return out;
+  }, [stats, game.opponent, oppRoster, plays, makes, events]);
 
   const tallyRebounds = useMemo(() => reboundsFromTally(makes, events, plays), [makes, events, plays]);
 
@@ -177,8 +187,8 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
   const filters: [Filter, string][] = [
     ...(scouting ? [["opp", game.opponent], ["us", ourName]] : [["us", ourName], ["opp", game.opponent]]) as [Filter, string][],
     ["all", "All"],
-    ...(lists.oreb.length ? [["oreb", "Off. rebounds"]] as [Filter, string][] : []),
-    ...(isCoach && (lists.check.length || filter === "check") ? [["check", "Check rebound"]] as [Filter, string][] : []),
+    ...(lists.oreb.length ? [["oreb", "Off. reb."]] as [Filter, string][] : []),
+    ...(isCoach && (lists.check.length || filter === "check") ? [["check", "Check reb."]] as [Filter, string][] : []),
     ...(lists.ft.length ? [["ft", "Free throws"]] as [Filter, string][] : []),
     ...(lists.removed.length ? [["removed", "Not misses"]] as [Filter, string][] : []),
   ];
@@ -200,12 +210,12 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
         {switcher}
         <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which missed shots">
           {filters.map(([f, label]) => (
-            <button key={f} type="button" aria-pressed={filter === f} onClick={() => { setFilter(f); setSel(null); }} className={`seg ${filter === f ? "seg-on" : ""}`}>
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => { setFilter(f); setSel(null); }} className={`seg lg:px-1.5 ${filter === f ? "seg-on" : ""}`}>
               {label} <span className="tabular-nums opacity-70">{lists[f].length}</span>
             </button>
           ))}
         </div>
-        {reb.open < lists.all.filter(canRebound).length && (
+        {(filter === "oreb" || filter === "check") && reb.open < lists.all.filter(canRebound).length && (
           <p className="text-xs text-white/60">
             Rebounds off these misses. {(scouting ? ["opp", "us"] as const : ["us", "opp"] as const).map((s) => `${s === "us" ? ourName : game.opponent}: ${reb[s].off} offensive, ${reb[s].def} defensive`).join(". ")}.
             {reb.open > 0 && ` ${reb.open} not marked.`}
@@ -213,20 +223,19 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
         )}
         </>}>
         {current ? (
-          <div className="flex flex-col gap-3 rounded-xl bg-panel p-3.5 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
-            <div className="space-y-3 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
-            <div>
-              <p className="text-[13px] text-white/60">
-                Miss {at + 1} of {shown.length} · {quarter(current)}{current.game_clock && ` ${current.game_clock}`} · film {fmtTime(current.t_event_s ?? current.t_start_s)}
-              </p>
-              <p className="text-xl font-bold tracking-tight">{current.extra?.scorer_label ?? sideName(current)}, {what(current)}</p>
-            </div>
+          <div className="flex flex-col gap-2 rounded-xl bg-panel p-3 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
+            <div className="space-y-2 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
+            <p className="text-[13px] text-white/60">
+              <span className="text-base font-bold tracking-tight text-white">{current.extra?.scorer_label ?? sideName(current)}, {what(current)}</span>{" "}
+              <span className="whitespace-nowrap">{at + 1} of {shown.length} · {quarter(current)}{current.game_clock && ` ${current.game_clock}`} · {fmtTime(current.t_event_s ?? current.t_start_s)}</span>
+            </p>
             {current.extra?.fouled && !current.extra.rejected && (
               <p className="text-xs text-amber-300">Free throws came right after, so there was probably a foul on this shot. If so, it isn&apos;t a missed shot in the box score.</p>
             )}
             {isCoach && (current.extra?.rejected
               ? <button className="btn-ghost" disabled={busy} onClick={() => putBack(current)}>Put back</button>
-              : <Shooter key={`${current.id}:${current.side}`} e={current} scorers={scorers} busy={busy} onPick={setShooter} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />)}
+              : current.side ? <Shooter key={current.id} e={current} side={current.side} scorers={scorers} busy={busy} onPick={setShooter} />
+              : <Wrong e={current} busy={busy} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />)}
             {isCoach && !isFt(current) && !current.extra?.rejected && (
               <ReboundPicker key={`rebound:${current.id}`} e={current} scorers={scorers} names={{ us: ourName, opp: game.opponent }} tally={tallyRebounds.get(current.id)} busy={busy} onPick={setRebound} />
             )}
@@ -234,6 +243,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
             )}
+            {isCoach && current.side && !current.extra?.rejected && <Wrong e={current} busy={busy} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />}
             {tagError && <p role="alert" className="text-sm text-amber-200">{tagError}</p>}
           </div>
         ) : <p className="rounded-xl bg-panel p-3.5 font-semibold">No missed shots here.</p>}
@@ -245,49 +255,31 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
 
 const NO_PLAYS: never[] = [];
 
-/** Who shot it, plus the ways a clip can be wrong. */
-function Shooter({ e, scorers, busy, names, onPick, onSide, onReject }: {
-  e: ClipEvent; scorers: Scorer[]; busy: boolean; names: Record<"us" | "opp", string>;
-  onPick: (e: ClipEvent, s: Scorer | null) => void; onSide: (e: ClipEvent, side: "us" | "opp") => void; onReject: (e: ClipEvent) => void;
+/** Who shot it. Each tap is also a label to train the jersey reader on, so the film's guess is kept beside it. */
+function Shooter({ e, side, scorers, busy, onPick }: {
+  e: ClipEvent; side: "us" | "opp"; scorers: Scorer[]; busy: boolean; onPick: (e: ClipEvent, s: Scorer | null) => void;
 }) {
-  const side = scorers.filter((s) => s.side === e.side);
-  const [num, setNum] = useState("");
-  const typed = /^\d{1,2}$/.test(num) && e.side ? side.find((s) => s.jersey === num) ?? scorerByNumber(e.side, num) : null;
-  const picked = e.extra?.scorer_key ?? "";
-  const options = picked && !side.some((s) => s.key === picked) && e.side && e.jersey_read ? [...side, scorerByNumber(e.side, e.jersey_read)] : side;
-  const chosen = options.find((s) => s.key === picked || (picked && s.jersey === e.jersey_read))?.key ?? "";
-  const other = e.side === "us" ? "opp" : "us";
+  const picked = e.extra?.scorer_key ? e.jersey_read : null;
   // The Mac's guess from the jersey, until a shooter is picked
-  const read = !picked && e.side ? e.extra?.film_jersey : undefined;
-  const guess = read && e.side ? side.find((s) => s.jersey === read) ?? scorerByNumber(e.side, read) : null;
+  const guess = picked ? undefined : e.extra?.film_jersey;
   return (
-    <div className="space-y-2">
-      {guess && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button className="btn" disabled={busy} onClick={() => onPick(e, guess)}>Yes, {guess.label}</button>
-          <span className="text-xs text-white/60">Best guess from the film. Check the clip.</span>
-        </div>
-      )}
-      {e.side && (
-        <div className="flex gap-2 group-data-[big]:lg:flex-wrap">
-          {options.length > 0 && (
-            <select className="input group-data-[big]:lg:basis-full" aria-label="Who shot it" disabled={busy} value={chosen} onChange={(ev) => onPick(e, options.find((s) => s.key === ev.target.value) ?? null)}>
-              <option value="">Who shot it?</option>
-              {options.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-            </select>
-          )}
-          <form className="flex shrink-0 gap-2" onSubmit={(ev) => { ev.preventDefault(); if (typed) onPick(e, typed); }}>
-            <input className="input w-16 font-mono" inputMode="numeric" maxLength={2} aria-label="Shooter's jersey number" placeholder={options.length ? "or #" : "#"}
-              value={num} onChange={(ev) => setNum(ev.target.value.replace(/\D/g, ""))} />
-            {(typed || !options.length) && <button className="btn" disabled={busy || !typed}>Save</button>}
-          </form>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2 text-xs">
-        {e.side ? <button className="btn-ghost" disabled={busy} onClick={() => onSide(e, other)}>{names[other]} shot it</button>
-          : (["us", "opp"] as const).map((s) => <button key={s} className="btn-ghost" disabled={busy} onClick={() => onSide(e, s)}>{names[s]} shot it</button>)}
-        <button className="btn-ghost" disabled={busy} onClick={() => onReject(e)}>Not a missed shot</button>
-      </div>
+    <div role="group" aria-label="Who missed it">
+      <JerseyChips title={guess ? `Who missed it? The film looks like #${guess}.` : "Who missed it?"} side={side} players={scorers} value={picked}
+        hint={guess} hintFrom="the best guess from the film" what="Missed by" busy={busy} onPick={(s) => onPick(e, s)} />
+    </div>
+  );
+}
+
+/** The ways a clip can be wrong. */
+function Wrong({ e, busy, names, onSide, onReject }: {
+  e: ClipEvent; busy: boolean; names: Record<"us" | "opp", string>; onSide: (e: ClipEvent, side: "us" | "opp") => void; onReject: (e: ClipEvent) => void;
+}) {
+  const other = e.side === "us" ? "opp" : "us";
+  return (
+    <div className="flex flex-wrap gap-1.5 group-data-[big]:order-last lg:gap-1">
+      {e.side ? <button className={`${CHIP} ${PLAIN}`} disabled={busy} onClick={() => onSide(e, other)}>{names[other]} shot it</button>
+        : (["us", "opp"] as const).map((s) => <button key={s} className={`${CHIP} ${PLAIN}`} disabled={busy} onClick={() => onSide(e, s)}>{names[s]} shot it</button>)}
+      <button className={`${CHIP} ${PLAIN}`} disabled={busy} onClick={() => onReject(e)}>Not a missed shot</button>
     </div>
   );
 }

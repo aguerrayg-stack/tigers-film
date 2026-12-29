@@ -46,10 +46,11 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
 
   if (!isCoach) return tags.length ? <TagChips tags={tags} /> : null;
   return (
-    <div className="space-y-2 group-data-[side]:lg:space-y-1.5">
-      <p className="hidden text-xs text-white/55 group-data-[big]:max-lg:block">Tap every tag that fits. A clip can have several.</p>
+    <div className="flex flex-wrap gap-x-5 gap-y-2 group-data-[side]:lg:gap-y-1.5">
+      <p className="hidden w-full text-xs text-white/55 group-data-[big]:max-lg:block">Tap every tag that fits. A clip can have several.</p>
       {TAG_ROWS.map((row) => (
-        <div key={row} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${row} tags`}>
+        <div key={row} role="group"
+          className={`flex flex-wrap items-center gap-1.5 ${row === "Defense" || row === "Yours" ? "w-full group-data-[side]:lg:w-auto" : "w-full"}`} aria-label={`${row} tags`}>
           <span className="w-full text-xs text-white/50 sm:w-14 group-data-[big]:w-full group-data-[side]:w-full">{row}</span>
           {inRow(row).all.map((t) => {
             const who = by.get(t.tag);
@@ -79,7 +80,7 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
           ))}
         </div>
       ))}
-      {tags.some((t) => t.by === "tally") && <p className="text-xs text-white/50">Outlined play types came from the Tiger Tally. Tap one to take it off.</p>}
+      {tags.some((t) => t.by === "tally") && <p className="w-full text-xs text-white/50">Outlined play types came from the Tiger Tally. Tap one to take it off.</p>}
     </div>
   );
 }
