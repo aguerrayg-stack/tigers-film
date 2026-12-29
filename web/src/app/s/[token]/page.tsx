@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { gameAgainst } from "@/lib/baskets";
+import { gameAgainst, otherTeam } from "@/lib/baskets";
 import { habits } from "@/lib/clipTags";
 import { loadScoutReports, REPORT_BUCKET, reportFolder } from "@/lib/scoutReports";
 import { codesIn } from "@/lib/shareCode";
@@ -44,10 +44,10 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
   if (!shared) {
     return <LinkOff />;
   }
-  const { supabase, team: t, tags, rows, us, teamId } = shared;
+  const { supabase, team: t, tags, rows, against, us, teamId } = shared;
   const home = `/s/${token}`;
   const reports = await loadScoutReports(supabase, teamId, t.name, false);
-  const links = { report: reports.players ? `${home}?view=report` : null, stats: `${home}?view=stats`, all: `${home}?view=all`, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
+  const links = { report: reports.players ? `${home}?view=report` : null, stats: `${home}?view=stats`, all: `${home}?view=all`, other: against.length ? { href: `${home}?view=other`, label: otherTeam(against) } : null, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
   const back = { href: home, label: "Back to all players" };
   const p = t.players.find((x) => x.jersey === player);
 
@@ -74,6 +74,17 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
       </div>
     );
   }
+  if (view === "other" && against.length) {
+    return (
+      <div data-wide className="space-y-3">
+        <ScoutHead team={t} at="other" links={links} back={back} />
+        <ClipLinks links={await filmLinks(supabase, against)}>
+          <PlaylistPlayer key="other" filters names={against.every((e) => e.jersey_read)} tags={tags} isCoach={false}
+            items={against.map((e) => ({ id: e.id, note: null, events: { ...e, games: { ...e.games, opponent: t.name } } }))} />
+        </ClipLinks>
+      </div>
+    );
+  }
   if (p || view === "all") {
     const list = p?.baskets ?? t.baskets;
     return (
@@ -96,6 +107,7 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
         <span className="flex flex-wrap gap-2 sm:ml-auto">
           {links.report && <Link href={links.report} className="btn-ghost">Scouting report</Link>}
           <Link href={links.stats} className="btn-ghost">Stats</Link>
+          {links.other && <Link href={links.other.href} className="btn-ghost">{links.other.label} baskets</Link>}
           <Link href={links.all} className="btn">Watch the whole team</Link>
         </span>
       </div>

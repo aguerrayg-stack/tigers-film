@@ -114,6 +114,16 @@ export function scoutedTeams(baskets: Basket[], season: string, rosters: OppRost
   });
 }
 
+/** What the other team made against a team we scout, from scouting film only: in our own games those are our players' baskets. */
+export const scoredOn = (baskets: Basket[], team: string, season: string) =>
+  baskets.filter((e) => e.side === "us" && !!e.confirmed_at && e.games.kind === "scouting" && e.games.season === season && sameTeam(e.games.opponent, team)).sort(byGameThenTime);
+
+/** Whose baskets those are: the other team's name, or "Other teams" when the film has several. */
+export function otherTeam(against: Basket[]) {
+  const names = [...new Set(against.map((e) => (e.games.other_team || "Other team").trim()))];
+  return names.length === 1 ? names[0] : "Other teams";
+}
+
 export type OppRoster = { jersey_number: string; name: string; opponent_name: string | null };
 
 /** Other teams' rosters for a season. A player saved with no name is called by the number, like "#5". */
