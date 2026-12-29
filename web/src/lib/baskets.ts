@@ -1,9 +1,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { passer } from "./assists";
 import type { ClipEvent } from "./types";
 
 export type BasketGame = { opponent: string; game_date: string; season: string; kind: string; location: string | null; film_source: string | null; film_url: string | null; /** Scouting film: who the scouted team played. */ other_team?: string | null };
 export type Basket = ClipEvent & { games: BasketGame };
-export type PlayerBaskets = { jersey: string; name: string; baskets: Basket[]; games: number };
+export type PlayerBaskets = { jersey: string; name: string; baskets: Basket[]; games: number; /** Teammates' baskets they passed for, where the coach said so. */ assists: number };
 
 /** Every made basket and free throw found on a team's film, oldest film time first. "Not a basket" clips are left out. */
 export async function loadBaskets(supabase: SupabaseClient, teamId: string, jersey?: string): Promise<Basket[]> {
@@ -62,12 +63,14 @@ export function playersOf(baskets: Basket[], roster: Map<string, string>): Playe
   return byJersey(baskets.filter(isOurs), roster);
 }
 
+const assistsBy = (jersey: string, baskets: Basket[]) => baskets.filter((e) => passer(e)?.jersey === jersey).length;
+
 function byJersey(baskets: Basket[], roster: Map<string, string>): PlayerBaskets[] {
   const map = new Map<string, Basket[]>();
   for (const e of baskets) map.set(e.jersey_read!, [...(map.get(e.jersey_read!) ?? []), e]);
   return [...map].map(([jersey, list]) => {
     list.sort(byGameThenTime);
-    return { jersey, name: roster.get(jersey) ?? nameOn(list), baskets: list, games: new Set(list.map((e) => e.game_id)).size };
+    return { jersey, name: roster.get(jersey) ?? nameOn(list), baskets: list, games: new Set(list.map((e) => e.game_id)).size, assists: assistsBy(jersey, baskets) };
   }).sort((a, b) => b.baskets.length - a.baskets.length || Number(a.jersey) - Number(b.jersey));
 }
 
@@ -87,7 +90,7 @@ export function inGame(t: ScoutedTeam, game: string): ScoutedTeam {
   const here = (list: Basket[]) => list.filter((e) => e.game_id === game), left = t.toCheck.get(game);
   return {
     name: t.name, games: [game], baskets: here(t.baskets), toCheck: new Map(left ? [[game, left]] : []),
-    players: t.players.map((p) => ({ ...p, baskets: here(p.baskets), games: 1 })).filter((p) => p.baskets.length).sort((a, b) => b.baskets.length - a.baskets.length || Number(a.jersey) - Number(b.jersey)),
+    players: t.players.map((p) => ({ ...p, baskets: here(p.baskets), games: 1, assists: assistsBy(p.jersey, here(t.baskets)) })).filter((p) => p.baskets.length).sort((a, b) => b.baskets.length - a.baskets.length || Number(a.jersey) - Number(b.jersey)),
   };
 }
 

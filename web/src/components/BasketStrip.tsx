@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { assistText } from "@/lib/assists";
 import { fmtTime } from "@/lib/season";
 import type { ClipEvent } from "@/lib/types";
 
@@ -37,8 +38,8 @@ export default function BasketStrip({ baskets, current, tagged, onPick }: {
               const who = e.confirmed_at ? e.extra?.scorer_label ?? "" : "";
               return (
                 <button key={e.id} type="button" onClick={() => onPick(e.id)} aria-current={on || undefined}
-                  aria-label={`${what === "FT" ? "Missed free throw" : what}, ${who || nobody}, ${fmtTime(e.t_event_s ?? e.t_start_s)}${tagged.has(e.id) ? ", tagged" : ""}`}
-                  title={`${who || nobody} · film ${fmtTime(e.t_event_s ?? e.t_start_s)}`}
+                  aria-label={`${what === "FT" ? "Missed free throw" : what}, ${who || nobody}, ${fmtTime(e.t_event_s ?? e.t_start_s)}${assistText(e) && `, ${assistText(e)}`}${tagged.has(e.id) ? ", tagged" : ""}`}
+                  title={[who || nobody, assistText(e), `film ${fmtTime(e.t_event_s ?? e.t_start_s)}`].filter(Boolean).join(" · ")}
                   className={`max-w-16 min-w-9 flex-1 rounded-md px-1 pt-1 pb-1.5 text-center leading-tight transition ${on ? "bg-accent text-black" : "bg-panel-2 hover:bg-white/10"}`}>
                   <span className={`block font-bold ${miss ? "text-xs leading-5" : "text-sm"}`}>{what}</span>
                   <span className={`block text-xs ${on ? "text-black/75" : who ? "text-white/60" : "text-amber-300"}`}>{who && e.jersey_read ? `#${e.jersey_read}` : who ? "✓" : "?"}</span>

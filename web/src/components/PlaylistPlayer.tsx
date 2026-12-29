@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtTime } from "@/lib/season";
+import { assistText } from "@/lib/assists";
 import { oncePerFoul, withFoul } from "@/lib/fouls";
 import { DEFENSE, FOULED, fitsTags, GROUP_ORDER, mainGroup, tagGroups } from "@/lib/tagGroups";
 import type { ClipEvent } from "@/lib/types";
@@ -106,7 +107,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
         clips={watchable.map((it) => ({
           event: it.events, tags: tagsOf(it),
           who: it.events.extra?.scorer_label ?? it.events.title ?? "Clip",
-          detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", it.note ?? ""].filter(Boolean).join(", "),
+          detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", assistText(it.events), it.note ?? ""].filter(Boolean).join(", "),
           group: filters ? heading(it) : undefined,
         }))} />
     );
@@ -161,7 +162,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                 <button className="btn-ghost" disabled={at === 0} onClick={() => setI(at - 1)}>Back</button>
                 <button className="btn" disabled={at === shown.length - 1} onClick={() => setI(at + 1)}>Next</button>
                 {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" onClick={() => setWatching(true)}>Watch full screen</button>}
-                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}</span></p>
+                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
                 <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
                 {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
               </div>
@@ -195,7 +196,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                           <span className="min-w-0 flex-1">
                             <span className={`block truncate font-semibold ${on ? "text-accent" : ""}`}>{title(it)}</span>
                             {filters && <span className="line-clamp-1 text-[13px] text-white/65">{tagsOf(it).filter((t) => t !== FOULED).join(", ")}</span>}
-                            <span className="block truncate text-xs text-white/45">{by !== "game" && games.length > 1 ? `vs ${it.events.games.opponent}, ` : ""}{it.events.period ? `${it.events.period > 4 ? "OT" : `Q${it.events.period}`} ` : ""}{fmtTime(it.events.t_event_s ?? it.events.t_start_s)}</span>
+                            <span className="block truncate text-xs text-white/45">{by !== "game" && games.length > 1 ? `vs ${it.events.games.opponent}, ` : ""}{it.events.period ? `${it.events.period > 4 ? "OT" : `Q${it.events.period}`} ` : ""}{fmtTime(it.events.t_event_s ?? it.events.t_start_s)}{assistText(it.events) && `, ${assistText(it.events)}`}</span>
                           </span>
                         </button>
                         <label className="flex h-14 w-11 shrink-0 cursor-pointer items-center justify-center">

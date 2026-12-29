@@ -23,7 +23,7 @@ export default function PlayerCard({ p, href, ppg, note }: {
           <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{p.name || `Number ${p.jersey}`}</span>
           <svg viewBox="0 0 24 24" className="-mr-1 h-5 w-5 shrink-0 text-white/40 transition group-hover:text-accent" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor" /></svg>
         </span>
-        <span className="text-[13px] text-white/60">{clips} clip{clips === 1 ? "" : "s"}, {p.games} game{p.games === 1 ? "" : "s"}</span>
+        <span className="text-[13px] text-white/60">{clips} clip{clips === 1 ? "" : "s"}, {p.games} game{p.games === 1 ? "" : "s"}{p.assists > 0 && `, ${p.assists} assist${p.assists === 1 ? "" : "s"}`}</span>
         <span className="mt-2 grid grid-cols-3 gap-1.5 text-center">
           {cells.map(([label, n]) => (
             <span key={label} className="rounded-lg bg-white/[0.05] py-1"><b className={`block text-base leading-tight tabular-nums ${n ? "" : "text-white/35"}`}>{n}</b><span className="block text-[11px] text-white/55">{label}</span></span>

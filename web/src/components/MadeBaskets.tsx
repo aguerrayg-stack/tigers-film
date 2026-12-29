@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { assistsFromTally, assistText, passer, type Assist } from "@/lib/assists";
 import { fmtTime } from "@/lib/season";
 import StatCheck from "@/components/StatCheck";
 import type { HudlMake } from "@/lib/statCheck";
@@ -14,6 +15,7 @@ import { useTags } from "@/lib/useTags";
 import { matchScorers, type ScorerMatch } from "@/lib/scorerMatch";
 import type { TallyEventRow } from "@/lib/tallyMatch";
 import { zoneOf } from "@/lib/shots";
+import AssistPicker from "./AssistPicker";
 import ClipPlayer from "./ClipPlayer";
 import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
@@ -46,14 +48,18 @@ const NO_NAMES: string[] = [];
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: allEvents, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES, view = "film", switcher }: {
+export default function MadeBaskets({ game, events: saved, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES, view = "film", switcher }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; readJob?: EngineJob | null; ourName: string; isCoach: boolean;
   plays?: TallyEventRow[]; hudl?: HudlMake[]; oppRoster?: OppPlayer[]; tagRows?: TagRow[]; teamTags?: string[];
   /** The clips to watch and tag, or the buttons that find and fill in baskets. */ view?: "film" | "setup";
   /** Buttons that change between made baskets and missed shots. */ switcher?: React.ReactNode;
 }) {
   const router = useRouter();
-  const [filter, setFilter] = useState<Filter>(() => allEvents.some((e) => !e.confirmed_at && !e.extra?.rejected) ? "todo" : game.kind === "scouting" ? "opp" : "us");
+  /** Assists tapped since the page loaded, so they show at once and go along with any other change to the clip. */
+  const [assists, setAssists] = useState<Record<string, Assist | undefined>>({});
+  const allEvents = useMemo(() => saved.map((e) => (e.id in assists ? { ...e, extra: { ...(e.extra ?? {}), assist: assists[e.id] } } : e)), [saved, assists]);
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const [filter, setFilter] = useState<Filter>(() => saved.some((e) => !e.confirmed_at && !e.extra?.rejected) ? "todo" : game.kind === "scouting" ? "opp" : "us");
   const [sel, setSel] = useState<string | null>(null);
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -83,6 +89,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   const next = at >= 0 && at < shown.length - 1 ? () => setSel(shown[at + 1].id) : undefined;
   const confirmed = events.filter((e) => e.confirmed_at).length;
   const matches = useMemo(() => new Map(matchScorers(allEvents, plays).map((m) => [m.eventId, m])), [allEvents, plays]);
+
+  const tallyAssists = useMemo(() => assistsFromTally(allEvents, plays), [allEvents, plays]);
 
   const scorerFor = (m: ScorerMatch): Scorer => scorers.find((s) => s.side === m.side && s.jersey === m.jersey)
     ?? { key: `${m.side}:${m.jersey ?? ""}:${(m.name ?? "").toLowerCase()}`, side: m.side, label: m.jersey ? `#${m.jersey} ${m.name ?? ""}`.trim() : m.name ?? "Unknown",
@@ -160,8 +168,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
 
   async function findMakes() {
     // Finding again replaces every basket that isn't confirmed, and its play types go with it.
-    const lose = events.filter((e) => !e.confirmed_at && tags.get(e.id)?.some((t) => t.by === "coach")).length;
-    if (lose && !window.confirm(`You put play types on ${lose} basket${lose === 1 ? "" : "s"} you haven't confirmed. Finding again starts those over. Go ahead?`)) return;
+    const lose = events.filter((e) => !e.confirmed_at && (e.extra?.assist || tags.get(e.id)?.some((t) => t.by === "coach"))).length;
+    if (lose && !window.confirm(`You put play types or assists on ${lose} basket${lose === 1 ? "" : "s"} you haven't confirmed. Finding again starts those over. Go ahead?`)) return;
     setBusy(true); setMsg(null);
     const supabase = createClient();
     await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
@@ -185,9 +193,13 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
     setBusy(true); setMsg(null);
     const supabase = createClient();
     const { data: { user } } = await supabase.auth.getUser();
-    const { ft_pair: _old, ...rest } = e.extra ?? {};
+    await saving.current;
+    const { ft_pair: _old, assist, ...rest } = e.extra ?? {};
     void _old;
-    const extra = { ...rest, scorer_key: s.key, scorer_label: s.label, play };
+    // Nobody assists a free throw, or their own basket.
+    const keep = assist && !play.startsWith("ft") && !(assist !== "none" && assist.jersey === s.jersey);
+    if (assist && !keep) setAssists((a) => ({ ...a, [e.id]: undefined }));
+    const extra = { ...rest, ...(keep ? { assist } : {}), scorer_key: s.key, scorer_label: s.label, play };
     const what = play === "ft_2of2" ? "2 of 2 FT" : play === "ft_1of2" ? "1 of 2 FT" : play === "ft_1of1" ? "FT"
       : play === "and_one" ? "and-one" : `+${e.points}`;
     const { error } = await supabase.from("events").update({
@@ -200,6 +212,21 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
     setLast({ kind: "confirm", id: e.id, label: s.label });
     setSel(nextAfter(e.id)?.id ?? null);
     router.refresh();
+  }
+
+  /** Save who made the pass, on top of whatever else is on the clip by then. */
+  function setAssist(e: ClipEvent, assist: Assist | undefined) {
+    const before = e.extra?.assist;
+    setSel(e.id); setMsg(null);
+    setAssists((a) => ({ ...a, [e.id]: assist }));
+    saving.current = saving.current.then(async () => {
+      const supabase = createClient();
+      const { data, error: e1 } = await supabase.from("events").select("extra").eq("id", e.id).single();
+      const { error: e2 } = e1 ? { error: e1 } : await supabase.from("events").update({ extra: { ...(data.extra ?? {}), assist } }).eq("id", e.id);
+      if (!e2) return;
+      setAssists((a) => ({ ...a, [e.id]: before }));
+      setMsg(`Couldn't save that assist: ${e2.message}`);
+    }).catch(() => { setAssists((a) => ({ ...a, [e.id]: before })); setMsg("Couldn't save that assist. Check your internet and try again."); });
   }
 
   /** Re-cut the clip starting 15 s earlier, for when the basket happened before the clip starts. */
@@ -235,7 +262,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
     const { data: added, error: e2 } = error ? { data: null, error } : await supabase.from("events").insert({
       game_id: game.id, type: second === 1 ? "ft_made" : "made_fg", t_start_s: e.t_start_s, t_event_s: e.t_event_s,
       t_end_s: Number(e.t_end_s) + 5, period: e.period, side: e.side, points: second, source: "auto",
-      confidence: e.confidence, clip_status: "pending", extra: ex,
+      confidence: e.confidence, clip_status: "pending", extra: { ...ex, assist: undefined },
     }).select("id").single();
     if (!e2 && added) {
       setLast({ kind: "split", id: e.id, before: e, newId: added.id });
@@ -249,6 +276,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
 
   /** Take a scorer back, and keep it from being filled in again by itself. */
   async function unconfirm(e: ClipEvent) {
+    await saving.current;
     await createClient().from("events").update({
       confirmed_at: null, confirmed_by: null, extra: { ...(e.extra ?? {}), no_autofill: true },
     }).eq("id", e.id);
@@ -261,6 +289,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
 
   async function notABasket(e: ClipEvent) {
     setSel(nextAfter(e.id)?.id ?? null);
+    await saving.current;
     await createClient().from("events").update({ extra: { ...(e.extra ?? {}), rejected: true } }).eq("id", e.id);
     setLast({ kind: "reject", id: e.id });
     router.refresh();
@@ -412,7 +441,7 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
       <Watch start={(watchable.find((e) => current && e.t_start_s >= current.t_start_s) ?? watchable.at(-1))?.id} onClose={leave} onEdit={isCoach ? leave : undefined}
         clips={watchable.map((e) => ({
           event: e, who: (e.confirmed_at && e.extra?.scorer_label) || sideName(e), tags: withFoul(tagLabels(e, tags.get(e.id) ?? []), fouled.has(e.id)),
-          detail: [e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "", scoreAfter(e) && `score ${scoreAfter(e)}`].filter(Boolean).join(", "),
+          detail: [e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "", scoreAfter(e) && `score ${scoreAfter(e)}`, assistText(e)].filter(Boolean).join(", "),
         }))} />
     );
   }
@@ -448,7 +477,8 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
 <div className="space-y-3 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
             <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick} position={`Basket ${at + 1} of ${shown.length}`}
               sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
-              tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)} />
+              tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)}
+              seen={numbersSeen(events, current.side)} tallyAssist={tallyAssists.get(current.id)} onAssist={(a) => setAssist(current, a)} />
             </div>
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
@@ -467,13 +497,24 @@ export default function MadeBaskets({ game, events: allEvents, stats, job, readJ
   );
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer, position }: {
+/** Everyone named as a scorer or passer on one team's clips. */
+function numbersSeen(events: ClipEvent[], side: ClipEvent["side"]): Scorer[] {
+  if (!side) return [];
+  return events.filter((e) => e.side === side).flatMap((e) => {
+    const a = passer(e), named = e.confirmed_at && e.jersey_read;
+    const name = (label?: string) => (label ?? "").replace(/^#\d+\s*/, "") || null;
+    return [...(named ? [scorerByNumber(side, e.jersey_read!, name(e.extra?.scorer_label))] : []), ...(a ? [scorerByNumber(side, a.jersey, name(a.label))] : [])];
+  });
+}
+
+function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer, position, seen, tallyAssist, onAssist }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; scoreAfter: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
   onSplit: (e: ClipEvent, first: number) => void; onPutBack: (e: ClipEvent) => void;
   tally: ScorerMatch | null; tallyScorer: (m: ScorerMatch) => Scorer; /** Where this basket is in the list. */ position: string;
+  /** This team's players named on other clips, for a team with no roster. */ seen: Scorer[]; tallyAssist?: string; onAssist: (a: Assist | undefined) => void;
 }) {
   const { likely: likelyAll, rest: restAll, best } = suggest(e, scorers, left);
   const fromTally = tally?.jersey ? tallyScorer(tally) : null;
@@ -494,6 +535,12 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
   const splits = pts > 3 ? [2, 3, 1].filter((a) => pts - a >= 1 && pts - a <= 3) : [];
   const [first, setFirst] = useState(splits[0] ?? 2);
   const hidden = e.extra?.board_hidden_s ?? 0;
+  const scorerNo = e.confirmed_at ? e.jersey_read : chosen?.jersey;
+  const mates = [...new Map([...seen, ...scorers].filter((s) => s.side === e.side && s.jersey).map((s) => [s.jersey, s])).values()].filter((s) => s.jersey !== scorerNo);
+  const isFt = e.confirmed_at ? e.type === "ft_made" : play.startsWith("ft") || pts === 1;
+  const assist = isCoach && !isFt && e.side && !e.extra?.rejected && (
+    <AssistPicker key={e.id} side={e.side} players={mates} value={e.extra?.assist} tally={tallyAssist === scorerNo ? undefined : tallyAssist} onPick={onAssist} />
+  );
   const kindLeft = (s: Scorer) => {
     const r = left.get(s.key);
     if (!r) return "";
@@ -567,6 +614,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
             )}
             <button className="btn" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen, play)}>Confirm{typed ? ` ${typed.label}` : ""}</button>
           </div>
+          {assist}
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {plays.length > 1 && (
               <select className="input w-auto text-xs" value={play} onChange={(ev) => setPlay(ev.target.value as Play)}>
@@ -577,7 +625,8 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
             <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
           </div>
         </div>
-      ) : null}
+      ) : assist}
+      {!isCoach && assistText(e) && <p className="text-sm text-white/75">{assistText(e)}</p>}
     </div>
   );
 }
