@@ -329,7 +329,8 @@ class Engine:
         work.mkdir(parents=True, exist_ok=True)
         outs = {e["id"]: work / f"{e['id']}-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
         log.info("Reading scorers for %d baskets in %s", len(todo), src.name)
-        task = {"film": str(src), "baskets": [
+        makes = [float(e["t_event_s"]) for e in found if e["t_event_s"] is not None]  # all of them show the hoops
+        task = {"film": str(src), "makes": makes, "baskets": [
             {"t": float(e["t_event_s"]), "between": (e["extra"] or {}).get("make_between"), "out": str(outs[e["id"]])}
             for e in todo]}
         coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
