@@ -3,8 +3,8 @@
 Kept apart from the reader so the engine doesn't need the vision libraries loaded to run."""
 from __future__ import annotations
 
-READER = 3  # goes up when the reader changes enough that old reads should be redone
-SURE = 3.0  # votes the winning number needs before the app fills it in by itself
+READER = 4  # goes up when the reader changes enough that old reads should be redone
+SURE = 0.7  # how much of the evidence the winning number needs before the app fills it in by itself
 
 
 def white_side(reads: list[tuple[str, dict]], home: str) -> str:
@@ -23,8 +23,13 @@ def white_side(reads: list[tuple[str, dict]], home: str) -> str:
 
 def pick_number(read: dict | None, roster: set[str] | None = None) -> tuple[str | None, bool]:
     """(jersey number, sure). Only numbers on the roster count, when we have one."""
-    votes = {z: v for z, v in ((read or {}).get("votes") or {}).items() if not roster or z in roster}
-    if sum(votes.values()) <= 0.15:
+    read = read or {}
+    share: dict[str, float] = {}
+    for m in read.get("maybe") or [{"chance": 1.0, "votes": read.get("votes") or {}}]:
+        votes = {z: v for z, v in m["votes"].items() if not roster or z in roster}
+        for z, v in votes.items():  # a few faint votes settle little, so most of that player's chance goes unspent
+            share[z] = share.get(z, 0.0) + m["chance"] * v / (sum(votes.values()) + 0.35)
+    if not share:
         return None, False
-    who = max(votes, key=lambda z: votes[z])
-    return who, votes[who] >= SURE
+    who = max(share, key=lambda z: share[z])
+    return (who, share[who] >= SURE) if share[who] > 0.1 else (None, False)
