@@ -30,6 +30,8 @@ export type EventExtra = {
   no_autofill?: boolean;
   /** What the coach said happened. ft_pair is the older name for ft_2of2. */
   play?: Play; ft_pair?: boolean;
+  /** Who made the pass, or "none" when the coach looked and there was no assist. */
+  assist?: { jersey: string; label: string } | "none";
   /** Coach said this clip is not a basket. Kept so it can be put back. */
   rejected?: boolean;
   /** Missed shots: free throws came right after, so there was probably a foul on it. */
