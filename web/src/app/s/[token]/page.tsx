@@ -4,27 +4,39 @@ import { connection } from "next/server";
 import { gameAgainst } from "@/lib/baskets";
 import { habits } from "@/lib/clipTags";
 import { loadScoutReports, REPORT_BUCKET, reportFolder } from "@/lib/scoutReports";
+import { codesIn } from "@/lib/shareCode";
 import { filmLinks, loadShared } from "@/lib/sharedScout";
 import ClipLinks from "@/components/ClipLinks";
 import PlayerCard from "@/components/PlayerCard";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
+import SeveralTeams from "@/components/SeveralTeams";
 import ScoutHead from "@/components/ScoutHead";
 import ScoutReport from "@/components/ScoutReport";
 
 export const metadata: Metadata = { title: "Scouting playlist", robots: { index: false, follow: false }, referrer: "no-referrer" };
 
+const LinkOff = () => (
+  <div className="mx-auto mt-10 max-w-md card text-center">
+    <h1 className="text-xl font-bold">This link is off</h1>
+    <p className="mt-1 muted">Ask your coach for a new one.</p>
+  </div>
+);
+
 /** What players see from the coach's link, with no login: the scouted team's players, their clips, and the players' page. */
 export default async function SharedScout({ params, searchParams }: PageProps<"/s/[token]">) {
   await connection(); // the coach can turn the link off at any time
   const [{ token }, { player, view }] = await Promise.all([params, searchParams]);
+  const codes = codesIn(token);
+  if (codes.length > 1) {
+    const teams = (await Promise.all(codes.map(async (code) => {
+      const s = await loadShared(code);
+      return s && { code, team: s.team, hasReport: !!(await loadScoutReports(s.supabase, s.teamId, s.team.name, false)).players };
+    }))).filter((x) => x !== null);
+    return teams.length ? <SeveralTeams teams={teams} /> : <LinkOff />;
+  }
   const shared = await loadShared(token);
   if (!shared) {
-    return (
-      <div className="mx-auto mt-10 max-w-md card text-center">
-        <h1 className="text-xl font-bold">This link is off</h1>
-        <p className="mt-1 muted">Ask your coach for a new one.</p>
-      </div>
-    );
+    return <LinkOff />;
   }
   const { supabase, team: t, tags, us, teamId } = shared;
   const home = `/s/${token}`;
