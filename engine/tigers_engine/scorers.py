@@ -620,17 +620,22 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         ok = coreml_ok(film, float(job["check_coreml"]))
         Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
         return
+    from .gym import Gym
     from .shooters import read_shot  # it uses this module too
     models = Models(coreml=bool(job.get("coreml")))
     left = any(not Path(b["out"]).exists() for b in job["baskets"])
-    hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left else []
-    log(f"learned {len(hoops)} looks at the hoops from {len(job.get('makes') or job['baskets'])} baskets")
+    gym = None
+    if job.get("gym") and left and Path(job["gym"]).exists():  # what the shot finder learned about this gym
+        gym = Gym.load(Path(job["gym"]), lambda t: next(film_frames(film, t, 0.05), None))
+        gym = gym if len({k.hoop for k in gym.known}) == 2 else None
+    hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left and not gym else []
+    log("learned the gym around both hoops" if gym else f"learned {len(hoops)} looks at the hoops from {len(job.get('makes') or job['baskets'])} baskets")
     for b in job["baskets"]:
         out = Path(b["out"])
         if out.exists():
             continue
         t0 = time.time()
-        r = read_shot(models, film, float(b["t"]), hoops) if b.get("miss") else read_basket(models, film, float(b["t"]), b.get("between"), hoops)
+        r = read_shot(models, film, float(b["t"]), gym or hoops) if b.get("miss") else read_basket(models, film, float(b["t"]), b.get("between"), hoops)
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)

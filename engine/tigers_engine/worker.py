@@ -395,7 +395,7 @@ class Engine:
         log.info("Watching %d minutes of %s for missed shots", len(pieces), src.name)
         looks = [m.t for m in makes[:: max(1, len(makes) // 12)]][:12]
         task = {"film": str(src), "duration": f.get("duration_s"), "scoreboard": game.get("scoreboard"), "looks": looks,
-                "makes": [m.t for m in makes], "pieces": pieces}
+                "makes": [m.t for m in makes], "pieces": pieces, "gym": str(work / f"gym-f{FINDER}.json")}
         outs = [Path(p["out"]) for p in pieces]
         if not self._run_slow("shots", task, work, job, outs, share=0.6):
             done = sum(p.exists() for p in outs)
@@ -476,7 +476,7 @@ class Engine:
         outs = {e["id"]: work / f"shooter-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
         try:
             coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
-            task = {"film": str(src), "makes": [m.t for m in makes], "baskets": [
+            task = {"film": str(src), "makes": [m.t for m in makes], "gym": str(work / f"gym-f{FINDER}.json"), "baskets": [
                 {"t": float(e["t_event_s"]), "miss": True, "out": str(outs[e["id"]])} for e in todo]}
             log.info("Reading the shooter on %d missed shots", len(todo))
             files = list(outs.values())

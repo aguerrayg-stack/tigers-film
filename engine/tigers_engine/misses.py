@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 FPS = 30
-FINDER = 2  # goes up when the finder changes enough that old films are worth doing again
+FINDER = 3  # goes up when the finder changes enough that old films are worth doing again
 BALL, RIM = 0, 1
 QUARTER_S = 8 * 60
 
@@ -62,6 +62,16 @@ class Film:
     balls: dict[int, list[tuple[float, float, float, float]]] = field(default_factory=dict)
     rims: dict[int, tuple[float, float, float]] = field(default_factory=dict)  # middle x, y and width in the picture
     clock: list[tuple[float, float | None, float | None]] = field(default_factory=list)
+    sides: dict[int, str] = field(default_factory=dict)  # which hoop, told by the gym around it
+
+    def hoop(self, a: int, b: int, least: int = 1) -> str | None:
+        """The hoop the film shows between two frames, "L" or "R". Without the gym to go by, it is the half of
+        the picture the rim is in, which only works when the camera hardly turns."""
+        if self.sides:
+            seen = [self.sides[f] for f in range(a, b) if f in self.sides]
+            return max("LR", key=seen.count) if seen else None
+        xs = [self.rims[f][0] for f in range(a, b) if f in self.rims]
+        return None if len(xs) < least else "L" if np.median(xs) < 960 else "R"
 
 
 def read_pieces(pieces: list[dict]) -> Film:
@@ -70,6 +80,7 @@ def read_pieces(pieces: list[dict]) -> Film:
     for d in sorted(pieces, key=lambda d: d["t0"]):
         o = round(d["t0"] * FPS)
         film.clock += [tuple(c) for c in d.get("clock", [])]
+        film.sides.update({o + f: side for f, side in d.get("hoop", [])})
         for f, boxes in ((x[0], x[1]) for x in d["f"]):
             rims = [b for b in boxes if b[5] == RIM and b[4] > 0.3]
             if rims:
@@ -227,8 +238,7 @@ def find_shots(film: Film) -> list[Shot]:
         if out and s.t - out[-1].t < 1:
             continue
         _look_at_line(s, film, flights)
-        xs = [film.rims[k][0] for k in range(round(f) - 15, round(f) + 16) if k in film.rims]
-        s.hoop = "L" if xs and np.median(xs) < 960 else "R"
+        s.hoop = film.hoop(round(f) - 15, round(f) + 16) or film.hoop(round(f) - 75, round(f) + 76) or "R"
         out.append(s)
     return out
 
@@ -442,8 +452,7 @@ def find_rebounds(shots: list[Shot], film: Film, missed: list[Shot]) -> None:
         there, last_here, row = None, 0.0, 0
         for k in np.arange(1, 22, LOOK_S):
             f = int((s.t + k) * FPS)
-            xs = [film.rims[i][0] for i in range(f, f + round(LOOK_S * FPS)) if i in film.rims]
-            hoop = None if len(xs) < 5 else "L" if np.median(xs) < 960 else "R"
+            hoop = film.hoop(f, f + round(LOOK_S * FPS), least=5)
             row = row + 1 if hoop and hoop != s.hoop else 0
             if row == 2:  # one look can be a stray find
                 there = k - LOOK_S
