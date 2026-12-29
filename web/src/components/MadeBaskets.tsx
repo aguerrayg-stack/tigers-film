@@ -23,6 +23,7 @@ import TagBar from "./TagBar";
 import Watch, { canWatch } from "./Watch";
 import { tagLabels } from "@/lib/clipTags";
 import { oncePerFoul, withFoul } from "@/lib/fouls";
+import { scoreLine } from "@/lib/scoring";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
 
@@ -48,11 +49,12 @@ const NO_NAMES: string[] = [];
  * Made baskets the Mac found on the scoreboard. The coach checks each clip, picks who
  * scored (the Tally suggests who), and the confirmed clips become player playlists.
  */
-export default function MadeBaskets({ game, events: saved, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES, view = "film", switcher }: {
+export default function MadeBaskets({ game, events: saved, stats, job, readJob = null, ourName, isCoach, plays = NO_PLAYS, hudl = [], oppRoster = NO_ROSTER, tagRows = NO_TAGS, teamTags = NO_NAMES, view = "film", switcher, openScoring = false }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; readJob?: EngineJob | null; ourName: string; isCoach: boolean;
   plays?: TallyEventRow[]; hudl?: HudlMake[]; oppRoster?: OppPlayer[]; tagRows?: TagRow[]; teamTags?: string[];
   /** The clips to watch and tag, or the buttons that find and fill in baskets. */ view?: "film" | "setup";
   /** Buttons that change between made baskets and missed shots. */ switcher?: React.ReactNode;
+  /** Open on the whole game's scoring. */ openScoring?: boolean;
 }) {
   const router = useRouter();
   /** Assists tapped since the page loaded, so they show at once and go along with any other change to the clip. */
@@ -64,7 +66,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
   const [pick, setPick] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const [watching, setWatching] = useState(false);
+  const [watching, setWatching] = useState<"shown" | "scoring" | false>(openScoring && "scoring");
   const [last, setLast] = useState<LastAction | null>(null);
   const events = allEvents.filter((e) => !e.extra?.rejected);
   const removed = allEvents.filter((e) => e.extra?.rejected);
@@ -432,16 +434,21 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
   ];
   const show = (f: Filter) => { setFilter(f); setSel(null); };
 
-  const { clips: once, fouled } = oncePerFoul(shown, (e) => e);
+  // The scoring progression is every basket of the game, whatever the list is showing.
+  const ordered = watching === "scoring" ? [...events].sort((a, b) => (a.t_event_s ?? a.t_start_s) - (b.t_event_s ?? b.t_start_s)) : shown;
+  const { clips: once, fouled } = oncePerFoul(ordered, (e) => e);
   const watchable = once.filter(canWatch);
   // Takes the place of the tag buttons, whose keyboard letters would otherwise still be tagging.
   if (watching && watchable.length) {
-    const leave = (id: string | null) => { setWatching(false); if (id) setSel(id); };
+    const run = watching === "scoring";
+    // A basket of the other team isn't in this list, so show all of them.
+    const leave = (id: string | null) => { setWatching(false); if (id && !shown.some((e) => e.id === id)) setFilter("all"); if (id) setSel(id); };
     return (
-      <Watch start={(watchable.find((e) => current && e.t_start_s >= current.t_start_s) ?? watchable.at(-1))?.id} onClose={leave} onEdit={isCoach ? leave : undefined}
+      <Watch start={run ? null : (watchable.find((e) => current && e.t_start_s >= current.t_start_s) ?? watchable.at(-1))?.id} onClose={leave} onEdit={isCoach ? leave : undefined}
+        scoring={run ? { line: scoreLine(events), names: { us: ourName, opp: game.opponent }, side: filter === "us" || filter === "opp" ? filter : scouting ? "opp" : "us" } : undefined}
         clips={watchable.map((e) => ({
           event: e, who: (e.confirmed_at && e.extra?.scorer_label) || sideName(e), tags: withFoul(tagLabels(e, tags.get(e.id) ?? []), fouled.has(e.id)),
-          detail: [e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "", scoreAfter(e) && `score ${scoreAfter(e)}`, assistText(e)].filter(Boolean).join(", "),
+          detail: run ? assistText(e) : [e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "", scoreAfter(e) && `score ${scoreAfter(e)}`, assistText(e)].filter(Boolean).join(", "),
         }))} />
     );
   }
@@ -454,7 +461,8 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
         strip={<BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />}
         below={
           <div className="flex flex-wrap items-center gap-2">
-            {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching(true)}>Watch full screen</button>}
+            {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching("shown")}>Watch full screen</button>}
+            {events.some(canWatch) && <button type="button" className="btn-ghost" title="Every basket of the game in order, with the score building on the film" onClick={() => setWatching("scoring")}>Scoring progression</button>}
             {!scouting && confirmed > 0 && <Link className="btn-ghost hidden lg:inline-flex" href="/playlists">Player playlists</Link>}
             {scouting && isCoach && <button className="btn-ghost hidden lg:inline-flex" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>}
             {undoButton}

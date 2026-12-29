@@ -131,7 +131,7 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
 
       {tab === "film" && (
         <>
-          {showMisses ? <MissedShots key="misses" {...missProps} switcher={switcher} /> : auto.length > 0 ? <MadeBaskets key="film" {...basketProps} switcher={switcher} /> : (
+          {showMisses ? <MissedShots key="misses" {...missProps} switcher={switcher} /> : auto.length > 0 ? <MadeBaskets key="film" {...basketProps} switcher={switcher} openScoring={sp.watch === "scoring"} /> : (
             <section className="card space-y-2">
               <h2 className="text-lg font-semibold">No baskets yet</h2>
               <p className="muted">{hasFilm ? "The film is linked. Have your Mac find the made baskets, and they show up here." : "Link the game film first. Your Mac finds the made baskets and they show up here."}</p>

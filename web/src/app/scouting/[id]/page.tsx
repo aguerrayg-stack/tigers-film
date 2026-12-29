@@ -41,6 +41,7 @@ export default async function ScoutedGame({ params, searchParams }: PageProps<"/
           <p className="muted">{all ? `${howMany} games on film` : [theirResult(g), fmtDate(g.game_date)].filter(Boolean).join(", ")}</p>
         </div>
         <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          {!all && show && show.baskets.length > 0 && <Link href={`${film}?watch=scoring`} className="btn-ghost">Scoring progression</Link>}
           {role === "coach" && !all && <Link href={film} className="btn-ghost">Film and tags</Link>}
           {t && <Link href={`${scoutHref(t.name)}?view=report`} className="btn-ghost">Scouting report</Link>}
           {show && show.baskets.length > 0 && <Link href={scoutHref(show.name, undefined, only)} className="btn order-first sm:order-none">Watch the whole team</Link>}

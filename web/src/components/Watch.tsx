@@ -7,9 +7,15 @@ import { useClipUrls } from "./ClipLinks";
 import Thumb from "./Thumb";
 import TagPicker from "./TagPicker";
 import Draw, { type Mark } from "./Draw";
+import ScoreLine from "./ScoreLine";
+import { scoreAt, type ScorePoint } from "@/lib/scoring";
 
 /** One clip to watch: who scored, the situation, and its tags, ready to read off the screen. */
 export type WatchClip = { event: ClipEvent; who: string; detail: string; tags: string[]; /** Heading it goes under in the list, when the clips come grouped. */ group?: string };
+
+type Side = "us" | "opp";
+/** A whole game's scoring: the clips are both teams' baskets, and the score builds on the film. */
+export type GameScoring = { line: ScorePoint[]; names: Record<Side, string>; /** Whose baskets to open on. */ side: Side };
 
 const SPEEDS = [1, 0.5, 0.25];
 const HIDE_MS = 2500;
@@ -21,17 +27,20 @@ export const canWatch = (e: ClipEvent) => e.clip_status === "ready" && !!e.clip_
  * Film and nothing else: the clip fills the screen with the scorer and tags on it, and plays on to
  * the next one. The buttons fade while it plays. For reviewing film, or showing it to the team.
  */
-export default function Watch({ clips, start, onClose, onEdit }: {
+export default function Watch({ clips, start, onClose, onEdit, scoring }: {
   clips: WatchClip[]; /** Clip to open on. */ start?: string | null; /** Closed, on this clip. */ onClose: (id: string | null) => void;
   /** Coach: leave the player to change this clip's tags. */ onEdit?: (id: string) => void;
+  scoring?: GameScoring;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const videos = useRef(new Map<string, HTMLVideoElement>());
   // Links for every clip at once, so the next one is ready before this one ends.
   const { urls, err } = useClipUrls(clips.map((c) => c.event.clip_path!));
-  const [id, setId] = useState<string | null>(start && clips.some((c) => c.event.id === start) ? start : clips[0]?.event.id ?? null);
+  const [id, setId] = useState<string | null>(start && clips.some((c) => c.event.id === start) ? start : scoring ? null : clips[0]?.event.id ?? null);
   const [picked, setPicked] = useState<string[]>([]);
   const [who, setWho] = useState("");
+  /** Whose baskets play, when it's a whole game's scoring. */
+  const [side, setSide] = useState<Side | "both">(scoring?.side ?? "both");
   const [panel, setPanel] = useState(false);
   const [info, setInfo] = useState(true);
   const [repeat, setRepeat] = useState(false);
@@ -44,7 +53,8 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   const [awake, setAwake] = useState(true);
   const sleep = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const list = clips.filter((c) => fitsTags(c.tags, picked) && (!who || c.who === who));
+  const pool = scoring && side !== "both" ? clips.filter((c) => c.event.side === side) : clips;
+  const list = pool.filter((c) => fitsTags(c.tags, picked) && (!who || c.who === who));
   const at = Math.max(0, list.findIndex((c) => c.event.id === id));
   const cur = list[at] as WatchClip | undefined;
   const next = list[at + 1] as WatchClip | undefined;
@@ -74,6 +84,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
     const v = curId ? videos.current.get(curId) : null;
     if (!v) return;
     v.currentTime = 0;
+    setTime({ at: 0, of: v.duration || 0 });
     void v.play().catch(() => {});
   }, [curId, urls]);
   useEffect(() => { for (const v of videos.current.values()) v.playbackRate = speed; }, [speed, curId, urls]);
@@ -102,6 +113,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
   };
   const slower = () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
   const pickTags = (t: string[]) => { setPicked(t); setId(null); };
+  const pickSide = (x: Side | "both") => { setSide(x); setPicked([]); setWho(""); setId(null); };
   const pickWho = (w: string) => { setWho(w); setId(null); };
 
   useEffect(() => {
@@ -128,8 +140,12 @@ export default function Watch({ clips, start, onClose, onEdit }: {
     for (const c of from) for (const k of pick(c)) n.set(k, (n.get(k) ?? 0) + 1);
     return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   };
-  const label = [who, pickedLabel(picked, tagGroups(clips.map((c) => c.tags)))].filter(Boolean).join(", ");
-  const whoCounts = count((c) => [c.who], clips.filter((c) => fitsTags(c.tags, picked)));
+  const label = [who, pickedLabel(picked, tagGroups(pool.map((c) => c.tags)))].filter(Boolean).join(", ");
+  const whoCounts = count((c) => [c.who], pool.filter((c) => fitsTags(c.tags, picked)));
+  const lead: Side = side === "both" ? scoring?.side ?? "us" : side, other: Side = lead === "us" ? "opp" : "us";
+  // The score on the film changes when the basket goes in, not when the clip starts.
+  const score = scoring && cur ? scoreAt(scoring.line, cur.event.t_start_s + time.at) : null;
+  const quarter = cur?.event.period;
   const show = awake || paused || panel;
   const btn = "grid h-11 min-w-11 place-items-center rounded-xl px-3 text-sm font-semibold text-white transition hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-30";
   const on = "bg-accent text-black hover:bg-accent";
@@ -159,14 +175,28 @@ export default function Watch({ clips, start, onClose, onEdit }: {
         })}
         {(!urls || !cur) && <p className="absolute inset-0 grid place-items-center p-6 text-center text-white/70">{err ?? (urls ? "No clips like that. Pick another play type or player." : "Loading film…")}</p>}
 
-        {cur && info && (
-          <div className="pointer-events-none absolute top-3 left-3 max-w-[80%] rounded-xl bg-black/65 px-4 py-2.5 sm:top-5 sm:left-5" aria-live="polite">
-            <p className="text-xl font-bold tracking-tight sm:text-2xl">{cur.who} <Points c={cur} /></p>
-            <p className="text-sm text-white/75">{cur.detail}</p>
-            {cur.tags.length > 0 && (
-              <ul className="mt-2 flex flex-wrap gap-1.5">
-                {cur.tags.map((t) => <li key={t} className="rounded-md bg-accent px-2 py-0.5 text-sm font-semibold text-black sm:text-base">{t}</li>)}
-              </ul>
+        {cur && (info || score) && (
+          <div className={`pointer-events-none absolute left-3 max-w-[80%] rounded-xl bg-black/65 px-4 py-2.5 sm:top-5 sm:left-5 ${score ? "top-16 sm:max-w-[70%]" : "top-3"}`} aria-live="polite">
+            {score && (
+              <p className={`flex flex-wrap items-baseline gap-x-4 ${info ? "mb-2 border-b border-white/20 pb-2" : ""}`}>
+                {([lead, other] as const).map((s) => (
+                  <span key={s} className={`flex items-baseline gap-2 ${s === lead ? "" : "text-white/65"}`}>
+                    <span className="text-sm font-semibold sm:text-base">{scoring!.names[s]}</span><b className="text-3xl tracking-tight tabular-nums sm:text-4xl">{score[s]}</b>
+                  </span>
+                ))}
+                {quarter && <span className="text-sm text-white/75">{quarter > 4 ? "OT" : `Q${quarter}`}</span>}
+              </p>
+            )}
+            {info && (
+              <>
+                <p className="text-xl font-bold tracking-tight sm:text-2xl">{cur.who} <Points c={cur} /></p>
+                {cur.detail && <p className="text-sm text-white/75">{cur.detail}</p>}
+                {cur.tags.length > 0 && (
+                  <ul className="mt-2 flex flex-wrap gap-1.5">
+                    {cur.tags.map((t) => <li key={t} className="rounded-md bg-accent px-2 py-0.5 text-sm font-semibold text-black sm:text-base">{t}</li>)}
+                  </ul>
+                )}
+              </>
             )}
           </div>
         )}
@@ -179,6 +209,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
         {frame && <Draw size={frame} marks={marks} onChange={setMarks} onDone={stopDrawing} onPlay={toggle} />}
 
         <div data-controls hidden={!!frame} className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pt-12 pb-3 transition-opacity sm:px-5 ${show ? "" : "pointer-events-none opacity-0"}`}>
+          {scoring && <ScoreLine line={scoring.line} clips={new Set(list.map((c) => c.event.id))} current={curId} names={scoring.names} lead={lead} onPick={(x) => { setId(x); wake(); }} />}
           <input type="range" aria-label="Place in the clip" min={0} max={time.of || 1} step={0.05} value={Math.min(time.at, time.of || 1)}
             onChange={(e) => { const v = video(); if (v) { v.currentTime = Number(e.target.value); setTime((t) => ({ ...t, at: v.currentTime })); } wake(); }}
             className="block h-5 w-full cursor-pointer accent-accent" />
@@ -201,6 +232,13 @@ export default function Watch({ clips, start, onClose, onEdit }: {
       {panel && (
         <aside data-controls aria-label="Choose clips" className="absolute inset-y-0 right-0 z-10 flex w-80 max-w-[85vw] flex-col gap-4 overflow-y-auto bg-panel p-4 md:static md:shrink-0">
           <div className="flex items-center"><h2 className="text-lg font-bold">Choose clips</h2><button type="button" className="btn-ghost ml-auto py-1.5" onClick={() => setPanel(false)}>Done</button></div>
+          {scoring && (
+            <div role="group" aria-label="Whose baskets" className="flex flex-wrap gap-1 text-sm">
+              {([[scoring.side, scoring.names[scoring.side]], [scoring.side === "us" ? "opp" : "us", scoring.names[scoring.side === "us" ? "opp" : "us"]], ["both", "Both teams"]] as const).map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={side === k} onClick={() => pickSide(k)} className={`seg ${side === k ? "seg-on" : ""}`}>{label}</button>
+              ))}
+            </div>
+          )}
           {whoCounts.length > 0 && (whoCounts.length > 1 || who) && (
             <label className="block text-sm"><span className="mb-1.5 block text-white/60">Player</span>
               <select className="input" value={who} onChange={(e) => pickWho(e.target.value)}>
@@ -211,7 +249,7 @@ export default function Watch({ clips, start, onClose, onEdit }: {
           )}
           <div>
             <p className="mb-1.5 text-sm text-white/60">Play type</p>
-            <TagPicker all={clips.map((c) => c.tags)} left={clips.filter((c) => !who || c.who === who).map((c) => c.tags)} picked={picked} onPick={pickTags} />
+            <TagPicker all={pool.map((c) => c.tags)} left={pool.filter((c) => !who || c.who === who).map((c) => c.tags)} picked={picked} onPick={pickTags} />
           </div>
           <ol className="-mx-1">
             {list.map((c, n) => (
