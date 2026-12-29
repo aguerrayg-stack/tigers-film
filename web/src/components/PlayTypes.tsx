@@ -16,8 +16,9 @@ type Side = "us" | "opp";
 const TEAM_KEY = "team";
 
 /** How each team scored: baskets by play type, by player, with the clips behind every number. */
-export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourName, isCoach }: {
+export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourName, isCoach, shared = false }: {
   game: Game; events: ClipEvent[]; plays: TallyEventRow[]; tagRows: TagRow[]; teamTags: string[]; ourName: string; isCoach: boolean;
+  /** On a scouting link: only the scouted team, to look at. */ shared?: boolean;
 }) {
   const { tags, custom, toggle, error } = useTags(events, plays, tagRows, teamTags);
   const baskets = useMemo(() => events.filter(isBasket), [events]);
@@ -103,17 +104,17 @@ export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourN
       <section className="card space-y-4">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-lg font-semibold">How {teamName} scored</h2>
-          <div className="ml-auto flex gap-1 text-sm" role="group" aria-label="Team">
+          {!shared && <div className="ml-auto flex gap-1 text-sm" role="group" aria-label="Team">
             {(game.kind === "scouting" ? ["opp", "us"] as Side[] : ["us", "opp"] as Side[]).map((s) => (
               <button key={s} aria-pressed={side === s} onClick={() => { setSide(s); pickFrom(null, null); }}
                 className={`rounded-lg px-3 py-1.5 ${side === s ? "bg-accent font-semibold text-black" : "bg-white/5 hover:bg-white/10"}`}>
                 {s === "us" ? ourName : game.opponent}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
         <ul className="grid gap-x-8 sm:grid-cols-2">
-          {groups.map((g) => (
+          {groups.filter((g) => !shared || g.key !== "none").map((g) => (
             <li key={g.key}>
               <button disabled={!g.n} aria-pressed={group === g.key} onClick={() => pickFrom(group === g.key ? null : g.key, null)}
                 className={`flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm transition disabled:opacity-40 ${group === g.key ? "bg-accent/20" : "enabled:hover:bg-white/5"}`}>
@@ -171,7 +172,7 @@ export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourN
         {saved && <p className="text-sm text-win">Saved {saved.n} clip{saved.n === 1 ? "" : "s"} to <Link className="underline" href={`/playlists/${saved.id}`}>{saved.name}</Link>.</p>}
         {(msg || error) && <p role="alert" className="text-sm text-amber-200">{msg ?? error}</p>}
         <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
-          <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} />}
+          <WatchAndTag tagging={!shared} film={<ClipPlayer event={current} film={game} autoPlay={!!sel} />}
             position={list.length ? `${at + 1} of ${list.length}` : ""} onPrev={at > 0 ? () => setSel(list[at - 1].id) : undefined} onNext={next}>
             {current && <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach}
               onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />}
@@ -180,11 +181,11 @@ export default function PlayTypes({ game, events, plays, tagRows, teamTags, ourN
             {list.map((e) => (
               <li key={e.id}>
                 <button onClick={() => setSel(e.id)}
-                  className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm ${e.id === current?.id ? "bg-accent/20" : "hover:bg-white/5"}`}>
+                  className={`flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded px-2 py-1.5 text-left text-sm ${e.id === current?.id ? "bg-accent/20" : "hover:bg-white/5"}`}>
                   <span className="w-6 text-xs text-white/50">Q{e.period ?? "?"}</span>
                   <span className="w-12 font-mono text-xs text-white/60">{fmtTime(e.t_event_s ?? e.t_start_s)}</span>
                   <span className="w-7 font-semibold">+{e.points}</span>
-                  <span className="min-w-0 flex-1 truncate">{scorer(e) ?? <span className="text-white/50">{teamName}</span>}</span>
+                  <span className="min-w-36 flex-1 truncate">{scorer(e) ?? <span className="text-white/50">{teamName}</span>}</span>
                   <TagChips tags={tags.get(e.id) ?? []} />
                 </button>
               </li>

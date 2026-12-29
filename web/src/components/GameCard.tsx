@@ -14,7 +14,7 @@ export type GameInfo = {
 export const GAME_CARDS = "grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4";
 
 const FILM_LABEL: Record<string, string> = { waiting: "Waiting for your Mac", processing: "Your Mac is working", error: "Film error" };
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+export const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 export const gameName = (g: { kind: string; location: string | null; opponent: string }) =>
   g.kind === "scouting" ? g.opponent : `${g.location === "away" ? "at" : "vs"} ${g.opponent}`;
@@ -33,11 +33,11 @@ export function theirResult(g: Pick<GameInfo, "our_score" | "opp_score">) {
   return `${d > 0 ? "Won" : d < 0 ? "Lost" : "Tied"} ${g.opp_score}-${g.our_score}`;
 }
 
-const CARD = "card group relative flex h-full flex-col overflow-hidden !p-0 card-link focus-within:border-accent";
+export const CARD = "card group relative flex h-full flex-col overflow-hidden !p-0 card-link focus-within:border-accent";
 /** The link covers the whole card. */
-const COVER = "after:absolute after:inset-0 focus-visible:outline-none";
+export const COVER = "after:absolute after:inset-0 focus-visible:outline-none";
 
-function Picture({ still, empty, children }: { still?: Still; empty: string; children?: React.ReactNode }) {
+export function Picture({ still, empty, children }: { still?: Still; empty: string; children?: React.ReactNode }) {
   return (
     <span className="relative block">
       {still ? <Thumb event={still.event} url={still.url} className="w-full rounded-none" />

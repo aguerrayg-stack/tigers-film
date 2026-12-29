@@ -3,7 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { Suspense } from "react";
 import Link from "next/link";
 import { getSession } from "@/lib/supabase/server";
-import NavLinks, { TabBar } from "@/components/NavLinks";
+import NavLinks, { AppOnly, TabBar } from "@/components/NavLinks";
 import { Wordmark } from "@/components/Logo";
 import "./globals.css";
 
@@ -46,8 +46,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <header className="sticky top-0 z-30 border-b border-line/80 bg-background/75 backdrop-blur-md">
           <div className="h-0.5 bg-gradient-to-r from-accent via-accent-2 to-transparent" />
           <nav className="shell mx-auto flex items-center gap-x-3 px-4 py-2.5 text-sm">
-            <Link href="/" className="mr-2 shrink-0" aria-label="War Room home"><Wordmark /></Link>
-            <Suspense><Nav /></Suspense>
+            <Suspense fallback={<Wordmark />}>
+              <AppOnly onLink={<Wordmark />}>
+                <Link href="/" className="mr-2 shrink-0" aria-label="War Room home"><Wordmark /></Link>
+                <Suspense><Nav /></Suspense>
+              </AppOnly>
+            </Suspense>
           </nav>
         </header>
         <main className="shell mx-auto w-full flex-1 px-4 py-8">
@@ -57,7 +61,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           War Room · Mercedes Tigers basketball
         </footer>
         {/* Outside the header, whose blur would trap a fixed bar inside it. */}
-        <Suspense><PhoneTabs /></Suspense>
+        <Suspense><AppOnly><PhoneTabs /></AppOnly></Suspense>
       </body>
     </html>
   );

@@ -12,6 +12,11 @@ const LINKS = [
   { href: "/roster", label: "Roster", short: "Roster", icon: "M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20c0-8 14-8 14 0", match: (p: string) => p.startsWith("/roster") },
 ];
 
+/** The app's menu, left off a scouting link: whoever opens one sees that page and nothing else. */
+export function AppOnly({ children, onLink = null }: { children: React.ReactNode; onLink?: React.ReactNode }) {
+  return usePathname().startsWith("/s/") ? onLink : children;
+}
+
 export default function NavLinks() {
   const path = usePathname();
   return (

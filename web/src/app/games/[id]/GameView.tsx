@@ -86,7 +86,7 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
     oppRoster, tagRows: (tagRows ?? []) as TagRow[], teamTags,
   };
   const missProps = {
-    game: g, events: misses, stats: lines, ourName, isCoach, oppRoster, tagRows: basketProps.tagRows, teamTags, hasMakes: auto.length > 0,
+    game: g, events: misses, stats: lines, ourName, isCoach, oppRoster, tagRows: basketProps.tagRows, teamTags, makes: auto, plays: basketProps.plays, hasMakes: auto.length > 0,
     job: (jobs?.find((j) => j.kind === "find_misses") ?? null) as EngineJob | null,
   };
   const showMisses = sp.show === "misses" && misses.length > 0;

@@ -4,32 +4,50 @@ import { connection } from "next/server";
 import { gameAgainst } from "@/lib/baskets";
 import { habits } from "@/lib/clipTags";
 import { loadScoutReports, REPORT_BUCKET, reportFolder } from "@/lib/scoutReports";
+import { codesIn } from "@/lib/shareCode";
+import { gameStills } from "@/lib/stills";
 import { filmLinks, loadShared } from "@/lib/sharedScout";
+import type { Game } from "@/lib/types";
 import ClipLinks from "@/components/ClipLinks";
 import PlayerCard from "@/components/PlayerCard";
+import PlayTypes from "@/components/PlayTypes";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
+import SeveralTeams from "@/components/SeveralTeams";
 import ScoutHead from "@/components/ScoutHead";
 import ScoutReport from "@/components/ScoutReport";
 
 export const metadata: Metadata = { title: "Scouting playlist", robots: { index: false, follow: false }, referrer: "no-referrer" };
 
+const LinkOff = () => (
+  <div className="mx-auto mt-10 max-w-md card text-center">
+    <h1 className="text-xl font-bold">This link is off</h1>
+    <p className="mt-1 muted">Ask your coach for a new one.</p>
+  </div>
+);
+
 /** What players see from the coach's link, with no login: the scouted team's players, their clips, and the players' page. */
 export default async function SharedScout({ params, searchParams }: PageProps<"/s/[token]">) {
   await connection(); // the coach can turn the link off at any time
   const [{ token }, { player, view }] = await Promise.all([params, searchParams]);
+  const codes = codesIn(token);
+  if (codes.length > 1) {
+    const teams = (await Promise.all(codes.map(async (code) => {
+      const s = await loadShared(code);
+      if (!s) return null;
+      const game = s.team.games[0];
+      const [reports, stills] = await Promise.all([loadScoutReports(s.supabase, s.teamId, s.team.name, false), gameStills(s.supabase, s.team.baskets, [game])]);
+      return { code, team: s.team, hasReport: !!reports.players, still: stills.get(game) };
+    }))).filter((x) => x !== null);
+    return teams.length ? <SeveralTeams teams={teams} /> : <LinkOff />;
+  }
   const shared = await loadShared(token);
   if (!shared) {
-    return (
-      <div className="mx-auto mt-10 max-w-md card text-center">
-        <h1 className="text-xl font-bold">This link is off</h1>
-        <p className="mt-1 muted">Ask your coach for a new one.</p>
-      </div>
-    );
+    return <LinkOff />;
   }
-  const { supabase, team: t, tags, us, teamId } = shared;
+  const { supabase, team: t, tags, rows, us, teamId } = shared;
   const home = `/s/${token}`;
   const reports = await loadScoutReports(supabase, teamId, t.name, false);
-  const links = { report: reports.players ? `${home}?view=report` : null, all: `${home}?view=all`, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
+  const links = { report: reports.players ? `${home}?view=report` : null, stats: `${home}?view=stats`, all: `${home}?view=all`, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
   const back = { href: home, label: "Back to all players" };
   const p = t.players.find((x) => x.jersey === player);
 
@@ -39,6 +57,20 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
       <div data-wide className="space-y-3">
         <ScoutHead team={t} at="report" links={links} back={back} />
         <ScoutReport folder={reportFolder(teamId, t.name)} reports={reports} isCoach={false} url={data?.signedUrl} />
+      </div>
+    );
+  }
+  if (view === "stats") {
+    const events = t.baskets.map((e) => ({ ...e, title: `${e.extra?.scorer_label || `#${e.jersey_read}`} +${e.points}` }));
+    return (
+      <div data-wide className="space-y-3">
+        <ScoutHead team={t} at="stats" links={links} back={back} />
+        <ClipLinks links={await filmLinks(supabase, events)}>
+          <div className="mx-auto max-w-6xl">
+            <PlayTypes shared isCoach={false} events={events} plays={[]} tagRows={rows} teamTags={[]} ourName={us}
+              game={{ id: t.games[0], opponent: t.name, kind: "scouting", film_source: null, film_url: null } as Game} />
+          </div>
+        </ClipLinks>
       </div>
     );
   }
@@ -63,11 +95,12 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
         </div>
         <span className="flex flex-wrap gap-2 sm:ml-auto">
           {links.report && <Link href={links.report} className="btn-ghost">Scouting report</Link>}
+          <Link href={links.stats} className="btn-ghost">Stats</Link>
           <Link href={links.all} className="btn">Watch the whole team</Link>
         </span>
       </div>
       <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-        {t.players.map((x) => <li key={x.jersey}><PlayerCard p={x} href={links.player(x.jersey)} note={habits(x.baskets.map((e) => e.id), tags)} /></li>)}
+        {t.players.map((x) => <li key={x.jersey}><PlayerCard p={x} assists={t.players.some((y) => y.assists > 0)} href={links.player(x.jersey)} note={habits(x.baskets.map((e) => e.id), tags)} /></li>)}
       </ul>
     </div>
   );
