@@ -197,7 +197,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
 
   return (
     <section className="space-y-2" aria-label="Missed shots">
-      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
+      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare canTrim={isCoach} />}
         position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
         strip={<BasketStrip baskets={shown} current={current?.id ?? null} tagged={new Set([...tags].filter(([, t]) => t.length).map(([id]) => id))} onPick={setSel} />}
         below={

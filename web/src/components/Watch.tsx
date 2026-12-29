@@ -8,6 +8,7 @@ import Thumb from "./Thumb";
 import TagPicker from "./TagPicker";
 import Draw, { type Mark } from "./Draw";
 import ScoreLine from "./ScoreLine";
+import { playRange } from "@/lib/trim";
 import { scoreAt, type ScorePoint } from "@/lib/scoring";
 
 /** One clip to watch: who scored, the situation, and its tags, ready to read off the screen. */
@@ -59,6 +60,8 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
   const cur = list[at] as WatchClip | undefined;
   const next = list[at + 1] as WatchClip | undefined;
   const curId = cur?.event.id ?? null;
+  // A trimmed clip plays only the part the coach kept.
+  const { from, to } = cur ? playRange(cur.event) : { from: 0, to: null };
 
   // Take over the screen. Safari on iPhone can't, so there it covers the page instead.
   const close = useRef(() => {});
@@ -83,10 +86,10 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
     for (const [k, v] of videos.current) if (k !== curId) v.pause();
     const v = curId ? videos.current.get(curId) : null;
     if (!v) return;
-    v.currentTime = 0;
-    setTime({ at: 0, of: v.duration || 0 });
+    v.currentTime = from;
+    setTime({ at: from, of: v.duration || 0 });
     void v.play().catch(() => {});
-  }, [curId, urls]);
+  }, [curId, urls, from]);
   useEffect(() => { for (const v of videos.current.values()) v.playbackRate = speed; }, [speed, curId, urls]);
 
   function wake() {
@@ -101,8 +104,9 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
 
   const video = () => (curId ? videos.current.get(curId) : undefined);
   const go = (n: number) => { const c = list[n]; if (c) setId(c.event.id); };
-  const toggle = () => { const v = video(); if (v?.paused) void v.play().catch(() => {}); else v?.pause(); };
-  const again = () => { const v = video(); if (v) { v.currentTime = 0; void v.play().catch(() => {}); } };
+  const toggle = () => { const v = video(); if (v?.paused) { if (to != null && v.currentTime >= to - 0.05) v.currentTime = from; void v.play().catch(() => {}); } else v?.pause(); };
+  const again = () => { const v = video(); if (v) { v.currentTime = from; void v.play().catch(() => {}); } };
+  const finish = () => { if (repeat) again(); else if (next) setId(next.event.id); else video()?.pause(); };
   const stopDrawing = () => { setFrame(null); setMarks([]); };
   const draw = () => {
     const v = video();
@@ -144,7 +148,9 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
   const whoCounts = count((c) => [c.who], pool.filter((c) => fitsTags(c.tags, picked)));
   const lead: Side = side === "both" ? scoring?.side ?? "us" : side, other: Side = lead === "us" ? "opp" : "us";
   // The score on the film changes when the basket goes in, not when the clip starts.
-  const score = scoring && cur ? scoreAt(scoring.line, cur.event.t_start_s + time.at) : null;
+  // A trim can stop before the scoreboard catches up, so the last second counts the basket too.
+  const filmAt = cur ? cur.event.t_start_s + time.at : 0;
+  const score = scoring && cur ? scoreAt(scoring.line, to != null && time.at >= to - 1 ? Math.max(filmAt, cur.event.t_event_s ?? 0) : filmAt) : null;
   const quarter = cur?.event.period;
   const show = awake || paused || panel;
   const btn = "grid h-11 min-w-11 place-items-center rounded-xl px-3 text-sm font-semibold text-white transition hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-30";
@@ -165,11 +171,16 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
           if (!c || !url) return null;
           const live = c.event.id === curId, key = c.event.id;
           return (
-            <video key={key} src={url} preload="auto" playsInline loop={repeat && live} aria-hidden={!live}
+            <video key={key} src={url} preload="auto" playsInline aria-hidden={!live}
               ref={(el) => { if (el) videos.current.set(key, el); else videos.current.delete(key); }}
               onPlay={() => { if (live) { setPaused(false); stopDrawing(); } }} onPause={() => live && setPaused(true)}
-              onTimeUpdate={(e) => live && setTime({ at: e.currentTarget.currentTime, of: e.currentTarget.duration || 0 })}
-              onEnded={() => { if (live && next) setId(next.event.id); }}
+              onTimeUpdate={(e) => {
+                const v = e.currentTarget;
+                if (!live) return;
+                setTime({ at: v.currentTime, of: v.duration || 0 });
+                if (to != null && !v.paused && !v.seeking && v.currentTime >= to) finish();
+              }}
+              onEnded={() => { if (live) finish(); }}
               className={`absolute inset-0 h-full w-full object-contain ${live ? "" : "invisible"}`} />
           );
         })}
@@ -210,7 +221,7 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
 
         <div data-controls hidden={!!frame} className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pt-12 pb-3 transition-opacity sm:px-5 ${show ? "" : "pointer-events-none opacity-0"}`}>
           {scoring && <ScoreLine line={scoring.line} clips={new Set(list.map((c) => c.event.id))} current={curId} names={scoring.names} lead={lead} onPick={(x) => { setId(x); wake(); }} />}
-          <input type="range" aria-label="Place in the clip" min={0} max={time.of || 1} step={0.05} value={Math.min(time.at, time.of || 1)}
+          <input type="range" aria-label="Place in the clip" min={from} max={to ?? (time.of || 1)} step={0.05} value={Math.min(time.at, to ?? (time.of || 1))}
             onChange={(e) => { const v = video(); if (v) { v.currentTime = Number(e.target.value); setTime((t) => ({ ...t, at: v.currentTime })); } wake(); }}
             className="block h-5 w-full cursor-pointer accent-accent" />
           <div className="flex flex-wrap items-center gap-1">

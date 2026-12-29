@@ -22,7 +22,7 @@ export default function ScoreLine({ line, clips, current, names, lead, onPick }:
   const path = (s: Side) => line.reduce((d, p) => `${d} H${x(p)} V${y(p[s])}`, `M0 ${y(0)}`);
   const dots = line.filter((p) => clips.has(p.id));
   const here = dots.find((p) => p.id === current);
-  const quarters = line.filter((p, i) => p.period != null && p.period !== line[i - 1]?.period);
+  const quarters = line.filter((p, i) => p.period != null && line.slice(0, i).every((q) => q.period == null || q.period < p.period!)); // a misread quarter never goes back
   const nearest = (e: React.PointerEvent | React.MouseEvent) => {
     const box = e.currentTarget.getBoundingClientRect(), at = (e.clientX - box.left) / box.width;
     return dots.reduce<ScorePoint | null>((a, p) => (a && Math.abs(a.x - at) <= Math.abs(p.x - at) ? a : p), null);

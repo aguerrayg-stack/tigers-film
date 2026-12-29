@@ -24,6 +24,7 @@ import Watch, { canWatch } from "./Watch";
 import { tagLabels } from "@/lib/clipTags";
 import { oncePerFoul, withFoul } from "@/lib/fouls";
 import { scoreLine } from "@/lib/scoring";
+import { withoutTrim } from "@/lib/trim";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
 
@@ -123,7 +124,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
       if (m.spot && ev.shot_x == null) Object.assign(upd, { shot_x: m.spot.x, shot_y: m.spot.y, zone: zoneOf(m.spot.x, m.spot.y) });
       const hidden = Number(e.extra?.board_hidden_s ?? 0);
       if (hidden > 4 && m.basketAt != null && Math.abs(m.basketAt - 10 - e.t_start_s) > 3) {
-        Object.assign(upd, { t_start_s: Math.max(0, m.basketAt - 10), t_end_s: m.basketAt + 4, clip_status: "pending" });
+        Object.assign(upd, { t_start_s: Math.max(0, m.basketAt - 10), t_end_s: m.basketAt + 4, clip_status: "pending", extra: withoutTrim(upd.extra as ClipEvent["extra"]) });
         recut++;
       }
       const { error } = await supabase.from("events").update(upd).eq("id", e.id);
@@ -236,7 +237,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
     setBusy(true); setMsg(null);
     const supabase = createClient();
     const { error } = await supabase.from("events").update({
-      t_start_s: Math.max(0, e.t_start_s - 15), clip_status: "pending",
+      t_start_s: Math.max(0, e.t_start_s - 15), clip_status: "pending", extra: withoutTrim(e.extra),
     }).eq("id", e.id);
     if (!error) {
       await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
@@ -264,7 +265,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
     const { data: added, error: e2 } = error ? { data: null, error } : await supabase.from("events").insert({
       game_id: game.id, type: second === 1 ? "ft_made" : "made_fg", t_start_s: e.t_start_s, t_event_s: e.t_event_s,
       t_end_s: Number(e.t_end_s) + 5, period: e.period, side: e.side, points: second, source: "auto",
-      confidence: e.confidence, clip_status: "pending", extra: { ...ex, assist: undefined },
+      confidence: e.confidence, clip_status: "pending", extra: { ...withoutTrim(ex), assist: undefined },
     }).select("id").single();
     if (!e2 && added) {
       setLast({ kind: "split", id: e.id, before: e, newId: added.id });
@@ -456,7 +457,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
   return (
     <section className="space-y-2" aria-label="Made baskets">
       {jobNote}
-      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
+      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare canTrim={isCoach} />}
         position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
         strip={<BasketStrip baskets={shown} current={current?.id ?? null} tagged={tagged} onPick={setSel} />}
         below={

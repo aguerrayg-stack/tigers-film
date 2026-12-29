@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
 import type { ClipEvent } from "@/lib/types";
+import { playRange, type Trim } from "@/lib/trim";
 import { useClipLinks } from "./ClipLinks";
+import TrimBar from "./TrimBar";
 
 export type FilmInfo = { film_source: string | null; film_url: string | null };
 
@@ -13,9 +16,10 @@ function youtubeId(url: string | null) {
 }
 
 /** Plays one clip. Uses the cut clip when it exists, otherwise the YouTube film between the clip's times. */
-export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false }: {
+export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false, canTrim = false }: {
   event: ClipEvent | null; film: FilmInfo | null; onEnded?: () => void; autoPlay?: boolean;
   /** Film only, because the page shows who scored and when somewhere else. On a phone the big view does show them, under the film. */ bare?: boolean;
+  /** Coach: a button to set where the clip starts and ends. */ canTrim?: boolean;
 }) {
   const links = useClipLinks();
   const [asked, setUrl] = useState<string | null>(null);
@@ -23,6 +27,13 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   const [err, setErr] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
+  const router = useRouter();
+  /** The clip being trimmed, and the last trim saved here, so it plays right away. */
+  const [trimming, setTrimming] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ on: ClipEvent; trim: Trim | null } | null>(null);
+  const trim = saved && saved.on === event ? saved.trim : event?.extra?.trim ?? null;
+  const range = event ? playRange(event, trim) : { from: 0, to: null };
+  const cutting = !!event && trimming === event.id;
 
   useEffect(() => {
     let cancelled = false;
@@ -43,7 +54,14 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   let body: React.ReactNode;
   if (event.clip_status === "ready" && url) {
     body = (
-      <video ref={video} key={url} src={url} controls playsInline autoPlay={autoPlay} onEnded={onEnded}
+      <video ref={video} key={`${event.id} ${url}`} src={url} controls playsInline autoPlay={autoPlay} onEnded={cutting ? undefined : onEnded}
+        onLoadedMetadata={(e) => { if (range.from) e.currentTarget.currentTime = range.from; }}
+        onPlay={(e) => { const v = e.currentTarget; if (!cutting && range.to != null && v.currentTime >= range.to - 0.05) v.currentTime = range.from; }}
+        onTimeUpdate={(e) => {
+          const v = e.currentTarget;
+          if (cutting || range.to == null || v.paused || v.seeking || v.currentTime < range.to) return;
+          v.pause(); onEnded?.();
+        }}
         className={`aspect-video w-full rounded-lg bg-black ${bare ? "lg:max-h-[calc(100dvh-13.75rem-var(--above,0rem))] group-data-[big]:max-h-[calc(100dvh-11.5rem)] group-data-[big]:lg:max-h-[calc(100dvh-8.25rem)]" : ""}`} />
     );
   } else if (yt) {
@@ -60,24 +78,48 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
     body = <div className="flex aspect-video items-center justify-center rounded-lg bg-black/50 p-6 text-center muted">{err ?? why[event.clip_status] ?? "Loading…"}</div>;
   }
 
+  const seek = (s: number, play = false) => {
+    const v = video.current;
+    if (!v) return;
+    v.pause(); v.currentTime = s;
+    if (play) void v.play().catch(() => {});
+  };
+  const trimButton = (look: string) => canTrim && url && !cutting && (
+    <button type="button" className={look} title="Set where this clip starts and ends" onClick={() => { video.current?.pause(); setTrimming(event.id); }}>{trim ? "Trimmed" : "Trim"}</button>
+  );
+  const trimBar = cutting && url && (
+    <TrimBar key={event.id} event={event} trim={trim} video={video} onSeek={seek} onDone={(t) => {
+      setTrimming(null);
+      if (t === undefined) return;
+      setSaved({ on: event, trim: t });
+      seek(playRange(event, t).from);
+      router.refresh();
+    }} />
+  );
+
   if (bare) {
     return (
       <div className="relative">
         {body}
+        {trimBar}
         <div className="mt-1.5 hidden flex-wrap items-baseline gap-2 px-1 group-data-[big]:max-lg:flex">
           <span className="font-semibold">{event.title}</span>
           <span className="font-mono text-xs text-white/60">{fmtTime(event.t_event_s ?? event.t_start_s)}</span>
+          {trimButton("ml-auto text-xs text-white/70 hover:text-white")}
           {url && (
-            <button type="button" className="ml-auto text-xs text-white/70 hover:text-white" onClick={() => setSlow(!slow)}>
+            <button type="button" className={`${canTrim ? "" : "ml-auto "}text-xs text-white/70 hover:text-white`} onClick={() => setSlow(!slow)}>
               {slow ? "Normal speed" : "Slow (0.5x)"}
             </button>
           )}
         </div>
         {url && (
+          <span className="absolute top-2 right-2 flex gap-1.5 group-data-[big]:max-lg:hidden">
+          {trimButton(`rounded-lg bg-black/60 px-2.5 py-1.5 text-xs font-semibold hover:bg-black/80 ${trim ? "text-accent" : "text-white"}`)}
           <button type="button" aria-pressed={slow} onClick={() => setSlow(!slow)}
-            className={`absolute top-2 right-2 group-data-[big]:max-lg:hidden rounded-lg px-2.5 py-1.5 text-xs font-semibold ${slow ? "bg-accent text-black" : "bg-black/60 text-white hover:bg-black/80"}`}>
+            className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${slow ? "bg-accent text-black" : "bg-black/60 text-white hover:bg-black/80"}`}>
             Slow
           </button>
+          </span>
         )}
       </div>
     );
@@ -86,11 +128,13 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   return (
     <div className="space-y-2">
       {body}
+      {trimBar}
       <div className="flex flex-wrap items-baseline gap-2">
         <span className="font-semibold">{event.title}</span>
         <span className="font-mono text-xs text-white/60">{fmtTime(event.t_event_s ?? event.t_start_s)}</span>
+        {trimButton("ml-auto text-xs text-white/70 hover:text-white")}
         {url && (
-          <button className="ml-auto text-xs text-white/70 hover:text-white" onClick={() => setSlow(!slow)}>
+          <button className={`${canTrim ? "" : "ml-auto "}text-xs text-white/70 hover:text-white`} onClick={() => setSlow(!slow)}>
             {slow ? "Normal speed" : "Slow (0.5x)"}
           </button>
         )}

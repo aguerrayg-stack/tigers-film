@@ -55,7 +55,7 @@ export default function ClipBoard({ game, events, playlists, isCoach }: {
       <h2 className="mb-3 text-lg font-semibold">Coach clips <span className="muted">({events.length})</span></h2>
       <div className={events.length ? "grid gap-4 lg:grid-cols-[1fr_340px]" : "max-w-xl"}>
         {events.length > 0 && <div className="space-y-3">
-          <ClipPlayer event={current} film={game} />
+          <ClipPlayer event={current} film={game} canTrim={isCoach} />
           {isCoach && current && playlists.length > 0 && (
             <div className="flex gap-2">
               <select className="input" value={plId} onChange={(e) => setPlId(e.target.value)}>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { playRange } from "@/lib/trim";
 import type { ClipEvent } from "@/lib/types";
 
 /** A still from a clip, just before the shot goes up. Loads once it's scrolled near, so a long list stays quick. */
@@ -13,7 +14,8 @@ export default function Thumb({ event, url, className = "" }: { event: ClipEvent
     seen.observe(box.current);
     return () => seen.disconnect();
   }, []);
-  const at = Math.max(0.1, (event.t_event_s ?? event.t_start_s) - event.t_start_s - 1.5);
+  const { from, to } = playRange(event);
+  const at = Math.max(from + 0.1, Math.min((event.t_event_s ?? event.t_start_s) - event.t_start_s - 1.5, (to ?? Infinity) - 0.2));
   return (
     <span ref={box} aria-hidden="true" className={`relative block aspect-video shrink-0 overflow-hidden rounded-md bg-white/5 ${className}`}>
       {near && url && <video src={`${url}#t=${at.toFixed(1)}`} muted playsInline preload="metadata" tabIndex={-1} className="pointer-events-none h-full w-full object-cover" />}
