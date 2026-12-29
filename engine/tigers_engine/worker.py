@@ -19,7 +19,7 @@ from supabase import Client, create_client
 
 from . import __version__, graphic
 from .config import Config
-from .misses import FINDER, Make, clock_text, find_shots, read_pieces, sort_shots
+from .misses import FINDER, Make, clock_text, find_rebounds, find_shots, read_pieces, sort_shots
 from .network import dropped, wait_when_offline
 from .picks import READER, pick_number, white_side
 from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
@@ -403,8 +403,10 @@ class Engine:
                                f"Press Find missed shots again to carry on; see the engine log on {self.cfg.host}.")
 
         seen = read_pieces([json.loads(p.read_text()) for p in outs])
-        shots, sided = sort_shots(find_shots(seen), seen.clock, makes)
+        everything = find_shots(seen)
+        shots, sided = sort_shots(everything, seen.clock, makes)
         misses = [s for s in shots if s.kind in ("fg", "ft") and not s.made]
+        find_rebounds(everything, seen, [s for s in misses if s.kind == "fg" and not s.fouled])
         sides = {m.side for m in makes}
         one_team = next(iter(sides)) if len(sides) == 1 else None
         if one_team and sided:
@@ -413,7 +415,7 @@ class Engine:
 
         old = (self.db.table("events").select("id, clip_path, t_event_s, confirmed_at, extra").eq("game_id", game["id"])
                .eq("source", "auto").in_("type", MISSED).execute().data)
-        touched = [e for e in old if e["confirmed_at"] or (e["extra"] or {}).get("rejected")]
+        touched = [e for e in old if e["confirmed_at"] or (e["extra"] or {}).get("rejected") or (e["extra"] or {}).get("rebound")]
         tagged = {r["event_id"] for r in self.db.table("event_tags").select("event_id, events!inner(game_id)")
                   .eq("events.game_id", game["id"]).execute().data}
         touched += [e for e in old if e["id"] in tagged and e not in touched]
@@ -421,6 +423,7 @@ class Engine:
         rows = [miss_event(game["id"], s) for s in misses if not any(abs(float(e["t_event_s"]) - s.t) < 1.5 for e in touched)]
         for i in range(0, len(rows), 100):
             self.db.table("events").insert(rows[i:i + 100]).execute()
+        self._add_rebounds(touched, misses)
         self.cut_clips(job, film=film, progress_from=0.6, progress_to=0.7)
         if game.get("film_message"):  # what the made baskets job said; cutting clears it
             self.db.table("games").update({"film_message": game["film_message"]}).eq("id", game["id"]).execute()
@@ -438,9 +441,26 @@ class Engine:
             msg += f" These are only {who}'s: the other team's score is cut off in this film."
         elif not sided:
             msg += " The film didn't show which team shot at which hoop, so pick the team on each one."
+        plain = sum(s.rebound is not None for s in misses)
+        if plain:
+            msg += f" Saw which team got the rebound on {plain} of them."
         msg += shooters
         log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
         return msg
+
+    def _add_rebounds(self, kept: list[dict], misses: list) -> None:
+        """Give the misses the coach already worked on the rebounds seen this time. What the coach said about
+        a rebound is kept apart from it, so nothing of theirs changes."""
+        for e in kept:
+            s = min(misses, key=lambda s: abs(s.t - float(e["t_event_s"])), default=None)
+            if s is None or abs(s.t - float(e["t_event_s"])) >= 1.5:
+                continue
+            fresh = self.db.table("events").select("extra").eq("id", e["id"]).execute().data
+            if fresh and (fresh[0]["extra"] or {}).get("film_rebound") != s.rebound:
+                extra = {k: v for k, v in (fresh[0]["extra"] or {}).items() if k != "film_rebound"}
+                if s.rebound:
+                    extra["film_rebound"] = s.rebound
+                self.db.table("events").update({"extra": extra}).eq("id", e["id"]).execute()
 
     def _read_shooters(self, job: dict, game: dict, src: Path, makes: list[Make], work: Path) -> str:
         """Read who took each missed shot. Always a suggestion for the coach to tap: on the first film it was
@@ -619,7 +639,8 @@ def miss_event(game_id: str, s) -> dict:
         "game_id": game_id, "type": "ft_missed" if ft else "missed_fg", "title": None,
         "t_start_s": round(max(0.0, s.t - (5 if ft else 8)), 2), "t_event_s": round(s.t, 2), "t_end_s": round(s.t + 4, 2),
         "period": s.period, "game_clock": clock_text(s.clock), "side": s.side, "points": None, "source": "auto",
-        "clip_status": "pending", "extra": {"finder": FINDER, **({"fouled": True} if s.fouled else {})},
+        "clip_status": "pending", "extra": {"finder": FINDER, **({"fouled": True} if s.fouled else {}),
+                                              **({"film_rebound": s.rebound} if s.rebound else {})},
     }
 
 
