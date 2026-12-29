@@ -77,7 +77,19 @@ export type ScoutedTeam = {
 };
 
 /** Playlist page of a team we scout, or of one of its players. */
-export const scoutHref = (team: string, jersey?: string) => `/playlists/scouting/${encodeURIComponent(team)}${jersey ? `?player=${encodeURIComponent(jersey)}` : ""}`;
+export function scoutHref(team: string, jersey?: string, /** Only their clips from this game. */ game?: string) {
+  const q = new URLSearchParams({ ...(jersey ? { player: jersey } : {}), ...(game ? { game } : {}) }).toString();
+  return `/playlists/scouting/${encodeURIComponent(team)}${q ? `?${q}` : ""}`;
+}
+
+/** A scouted team as it is in one game: only the players who scored in it, with those baskets. */
+export function inGame(t: ScoutedTeam, game: string): ScoutedTeam {
+  const here = (list: Basket[]) => list.filter((e) => e.game_id === game), left = t.toCheck.get(game);
+  return {
+    name: t.name, games: [game], baskets: here(t.baskets), toCheck: new Map(left ? [[game, left]] : []),
+    players: t.players.map((p) => ({ ...p, baskets: here(p.baskets), games: 1 })).filter((p) => p.baskets.length).sort((a, b) => b.baskets.length - a.baskets.length || Number(a.jersey) - Number(b.jersey)),
+  };
+}
 
 export const sameTeam = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 

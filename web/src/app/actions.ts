@@ -67,7 +67,7 @@ export async function deleteGame(formData: FormData) {
   const { error } = await supabase.from("games").delete().eq("id", id);
   if (error) throw new Error(error.message);
   revalidatePath("/", "layout");
-  redirect("/games");
+  redirect(formData.get("back") === "/scouting" ? "/scouting" : "/games");
 }
 
 export async function addPlayer(formData: FormData) {
