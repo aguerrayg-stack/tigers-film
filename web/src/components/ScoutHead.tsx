@@ -3,8 +3,8 @@ import type { PlayerBaskets, ScoutedTeam } from "@/lib/baskets";
 
 /** Top of a scouted team's pages: whose they are, and the report, the whole team and each player one tap apart. */
 export default function ScoutHead({ team, at, links, back, children }: {
-  team: ScoutedTeam; at: "report" | "stats" | "all" | PlayerBaskets;
-  links: { report: string | null; stats?: string; all: string; player: (jersey: string) => string }; back: { href: string; label: string }; children?: React.ReactNode;
+  team: ScoutedTeam; at: "report" | "stats" | "all" | "other" | PlayerBaskets;
+  links: { report: string | null; stats?: string; all: string; /** The other team's baskets, where there are any. */ other?: { href: string; label: string } | null; player: (jersey: string) => string }; back: { href: string; label: string }; children?: React.ReactNode;
 }) {
   const p = typeof at === "string" ? null : at;
   const seg = (on: boolean) => ({ className: `seg shrink-0 py-1 ${on ? "seg-on" : ""}`, "aria-current": on ? ("page" as const) : undefined });
@@ -17,6 +17,7 @@ export default function ScoutHead({ team, at, links, back, children }: {
         {links.report && <Link href={links.report} {...seg(at === "report")}>Report</Link>}
         {links.stats && <Link href={links.stats} {...seg(at === "stats")}>Stats</Link>}
         <Link href={links.all} {...seg(at === "all")}>Everyone</Link>
+        {links.other && <Link href={links.other.href} {...seg(at === "other")}>{links.other.label}</Link>}
         {[...team.players].sort((a, b) => Number(a.jersey) - Number(b.jersey)).map((x) => <Link key={x.jersey} href={links.player(x.jersey)} title={x.name || undefined} {...seg(x === p)}>#{x.jersey}</Link>)}
       </nav>
     </div>
