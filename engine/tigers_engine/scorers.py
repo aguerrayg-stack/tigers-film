@@ -209,8 +209,8 @@ def _tracks(frames: list[tuple[int, list[dict]]]) -> list[dict]:
 
 # ---------- the shot ----------
 
-def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list] | None:
-    """The last frame from `first` to `last` with the ball over the rim, and the ball's path back from there."""
+def _rims(finds: dict[int, list]) -> Callable[[int], list[float]] | None:
+    """Where the rim is in any frame (middle x, top, width, height), or None when it was hardly seen."""
     rim = {}
     for f, bs in finds.items():
         rims = [b for b in bs if b[5] == RIM and b[4] > 0.3]
@@ -224,7 +224,14 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
 
     def rim_at(f: int) -> list[float]:
         return [float(np.interp(f, rf, known[:, i])) for i in range(4)]
+    return rim_at
 
+
+def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list] | None:
+    """The last frame from `first` to `last` with the ball over the rim, and the ball's path back from there."""
+    rim_at = _rims(finds)
+    if not rim_at:
+        return None
     balls = {f: [b for b in bs if b[5] == BALL and b[4] > 0.1] for f, bs in sorted(finds.items())}
     make = None
     for reach, min_conf in ((0.6, 0.5), (1.0, 0.4)):
@@ -237,9 +244,11 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
                         make = f
         if make is not None:
             break
-    if make is None:
-        return None
+    return None if make is None else (make, _path_back(balls, rim_at, make))
 
+
+def _path_back(balls: dict[int, list], rim_at: Callable[[int], list[float]], make: int, reach: float = 1.7) -> list:
+    """The ball's path back from the hoop, starting in frame `make` within `reach` rims of it."""
     # Ball finds before the make, measured from the rim so camera moves cancel out.
     pts = []
     for f, bs in balls.items():
@@ -247,7 +256,7 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
             x, y, _, _ = rim_at(f)
             pts += [(f, (b[0] + b[2]) / 2 - x, (b[1] + b[3]) / 2 - y, b[4], b) for b in bs if b[4] > 0.25]
     if not pts:
-        return make, []
+        return []
     seen = len({p[0] for p in pts})
     xy = np.array([p[1:3] for p in pts])
     # Something ball-like that never moves (a ball on a rack, a logo) isn't the ball in play.
@@ -255,7 +264,7 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
              for i in range(len(pts))]
     _, _, rw, rh = rim_at(make)
     best, prev = [-9.0] * len(pts), [-1] * len(pts)
-    ends = {i for i, p in enumerate(pts) if p[0] == make and abs(p[1]) < 1.7 * rw and abs(p[2]) < 1.7 * rh}
+    ends = {i for i, p in enumerate(pts) if p[0] == make and abs(p[1]) < reach * rw and abs(p[2]) < reach * rh}
     for i in sorted(range(len(pts)), key=lambda q: -pts[q][0]):
         if i in ends:
             best[i] = pts[i][3]
@@ -276,7 +285,7 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
         while i >= 0:
             path.append((pts[i][0], pts[i][4]))
             i = prev[i]
-    return make, path
+    return path
 
 
 # ---------- hoops the model can't see ----------
@@ -469,6 +478,7 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         ok = coreml_ok(film, float(job["check_coreml"]))
         Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
         return
+    from .shooters import read_shot  # it uses this module too
     models = Models(coreml=bool(job.get("coreml")))
     left = any(not Path(b["out"]).exists() for b in job["baskets"])
     hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left else []
@@ -478,11 +488,11 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         if out.exists():
             continue
         t0 = time.time()
-        r = read_basket(models, film, float(b["t"]), b.get("between"), hoops)
+        r = read_shot(models, film, float(b["t"]), hoops) if b.get("miss") else read_basket(models, film, float(b["t"]), b.get("between"), hoops)
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)
-        log(f"read the basket at {b['t']} in {time.time() - t0:.0f} s")
+        log(f"read the {'miss' if b.get('miss') else 'basket'} at {b['t']} in {time.time() - t0:.0f} s")
 
 
 if __name__ == "__main__":

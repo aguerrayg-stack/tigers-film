@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 FPS = 30
-FINDER = 1  # goes up when the finder changes enough that old films are worth doing again
+FINDER = 2  # goes up when the finder changes enough that old films are worth doing again
 BALL, RIM = 0, 1
 QUARTER_S = 8 * 60
 
@@ -87,7 +87,28 @@ def read_pieces(pieces: list[dict]) -> Film:
             continue
         film.balls[f] = [(((b[0] + b[2]) / 2 - x[n]) / w[n], ((b[1] + b[3]) / 2 - y[n]) / w[n], b[4], (b[2] - b[0]) / w[n])
                          for b in seen[f]]
+    _drop_fixed(film.balls)
     return film
+
+
+def _drop_fixed(balls: dict[int, list]) -> None:
+    """Take out a part of the hoop that looks like a ball, like the bracket behind Hanna's rims: finds
+    at the rim that come back in exactly the same spot all game. A real ball there keeps moving."""
+    def at_rim(b: tuple) -> bool:
+        return abs(b[0]) < 1.2 and -0.9 < b[1] < 0.3
+
+    still = [(f // FPS, b[0], b[1]) for f in balls for b in balls[f] if at_rim(b) and any(
+        abs(b[0] - o[0]) < 0.06 and abs(b[1] - o[1]) < 0.06 for k in range(4, 11) for o in balls.get(f - k, ()))]
+    if not still:
+        return
+    s = np.array(still)
+    spots: list[np.ndarray] = []
+    for u, v in s[:, 1:]:
+        near = s[(np.abs(s[:, 1] - u) < 0.08) & (np.abs(s[:, 2] - v) < 0.08)]
+        if len(set(near[:, 0])) >= 8 and not any(np.abs(p - (u, v)).max() < 0.04 for p in spots):
+            spots.append(np.array((u, v)))
+    for f in balls if spots else ():
+        balls[f] = [b for b in balls[f] if not (at_rim(b) and any(max(abs(b[0] - p[0]), abs(b[1] - p[1])) < 0.1 for p in spots))]
 
 
 # ---------- shots ----------

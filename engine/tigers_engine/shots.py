@@ -23,7 +23,7 @@ import onnxruntime as ort
 
 from . import graphic
 from .scoreboard import LAYOUTS, Layout, read_digit, segment_levels
-from .scorers import FPS, MODELS, film_frames
+from .scorers import FPS, HOOP_EVERY, HOOP_TOP, MODELS, _shrink, film_frames, learn_hoops, match_hoop
 
 BALL, RIM = 0, 1
 AROUND = 640  # size of the picture around the rim
@@ -173,27 +173,50 @@ def read_led_clock(img: np.ndarray, layout: Layout) -> float | None:
 
 # ---------- watching ----------
 
-def watch(finder: Finder, film: Path, start: float, dur: float, clock: Clock) -> dict:
-    """Ball and rim finds for a piece of film: {"t0", "n" frames, "f": [frame, finds], "clock"}."""
-    out, rim, lost, n = [], None, 99, 0
+def spot_hoop(im: np.ndarray, hoops: list[dict], near: list[float] | None = None) -> list[float] | None:
+    """A hoop the model can't see (a white net on a pale wall), found by its looks: anywhere in the
+    picture, or `near` where it was a moment ago, which is much faster."""
+    if near is None:
+        return match_hoop(_shrink(im), hoops)
+    cx, cy = (near[0] + near[2]) / 2, near[1]
+    w = max(near[2] - near[0], 20)
+    # A little more than a hoop's looks take up, so there is room for the camera's movement
+    x0, x1 = int(max(0, cx - 5 * w - 60)), int(min(im.shape[1], cx + 5 * w + 60))
+    y0, y1 = int(max(0, cy - 4 * w - 40)), int(min(HOOP_TOP, cy + 4 * w + 40))
+    if y1 - y0 < 3 * w:
+        return None
+    rim = match_hoop(_shrink(im[y0:y1, x0:x1]), hoops)
+    return rim and [rim[0] + x0, rim[1] + y0, rim[2] + x0, rim[3] + y0, *rim[4:]]
+
+
+def watch(finder: Finder, film: Path, start: float, dur: float, clock: Clock, hoops: list[dict] | None = None) -> dict:
+    """Ball and rim finds for a piece of film: {"t0", "n" frames, "f": [frame, finds], "clock", "matched"}.
+    `matched` counts the frames where only a hoop's looks gave it away."""
+    out, rim, lost, n, matched = [], None, 99, 0, 0
     for im in film_frames(film, start, dur):
         clock.see(n, start + n / FPS, im)
         if (rim is None or lost > 5) and n % 10 == 0:
             seen = finder.whole(im)
-            out.append([n, seen])
             rim = finder.find_rim(im, seen)
+            if rim is None and hoops and (rim := spot_hoop(im, hoops)):
+                seen = [b for b in seen if b[5] != RIM] + [rim]
+                matched += 1
+            out.append([n, seen])
             lost = 0 if rim else lost
         if rim is not None:
             cx, cy = (rim[0] + rim[2]) / 2, (rim[1] + rim[3]) / 2
             seen = finder.around(im, *_corner(cx, cy))
             rims = [b for b in seen if b[5] == RIM and b[4] > 0.3 and abs((b[0] + b[2]) / 2 - cx) < 200]
+            if not rims and hoops and n % HOOP_EVERY == 0 and (hoop := spot_hoop(im, hoops, rim)):
+                seen, rims = [b for b in seen if b[5] != RIM] + [hoop], [hoop]
+                matched += 1
             if rims:
                 rim, lost = max(rims, key=lambda b: b[4]), 0
             else:
                 lost += 1
             out.append([n, seen])
         n += 1
-    return {"t0": start, "n": n, "f": out, "clock": clock.out}
+    return {"t0": start, "n": n, "f": out, "clock": clock.out, "matched": matched}
 
 
 def pick_layout(film: Path, at: list[float]) -> Layout | None:
@@ -225,11 +248,13 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
     log(f"game clock: {'score graphic' if shown else 'scoreboard' if layout and layout.clock else 'not readable'}")
     n = workers()
     finders = [Finder() for _ in range(n)]
+    hoops = learn_hoops(film, job.get("makes") or job["looks"])
+    log(f"learned {len(hoops)} looks at the hoops")
 
     def run(p: dict) -> None:
         t0, finder = time.time(), finders.pop()
         try:
-            seen = watch(finder, film, float(p["start"]), float(p["dur"]), Clock(layout, shown))
+            seen = watch(finder, film, float(p["start"]), float(p["dur"]), Clock(layout, shown), hoops)
             out = Path(p["out"])
             tmp = out.with_suffix(".tmp")
             tmp.write_text(json.dumps(seen))
