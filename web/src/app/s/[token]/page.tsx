@@ -5,6 +5,7 @@ import { gameAgainst } from "@/lib/baskets";
 import { habits } from "@/lib/clipTags";
 import { loadScoutReports, REPORT_BUCKET, reportFolder } from "@/lib/scoutReports";
 import { codesIn } from "@/lib/shareCode";
+import { gameStills } from "@/lib/stills";
 import { filmLinks, loadShared } from "@/lib/sharedScout";
 import ClipLinks from "@/components/ClipLinks";
 import PlayerCard from "@/components/PlayerCard";
@@ -30,7 +31,10 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
   if (codes.length > 1) {
     const teams = (await Promise.all(codes.map(async (code) => {
       const s = await loadShared(code);
-      return s && { code, team: s.team, hasReport: !!(await loadScoutReports(s.supabase, s.teamId, s.team.name, false)).players };
+      if (!s) return null;
+      const game = s.team.games[0];
+      const [reports, stills] = await Promise.all([loadScoutReports(s.supabase, s.teamId, s.team.name, false), gameStills(s.supabase, s.team.baskets, [game])]);
+      return { code, team: s.team, hasReport: !!reports.players, still: stills.get(game) };
     }))).filter((x) => x !== null);
     return teams.length ? <SeveralTeams teams={teams} /> : <LinkOff />;
   }
