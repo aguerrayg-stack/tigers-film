@@ -358,6 +358,8 @@ class Engine:
             # A new film's jerseys can fool the reader (Lopez's thin 5 read as 35), and on a streamed game
             # it searches a longer stretch: without a roster to rule numbers out, leave it a suggestion.
             certain = certain and (e["side"] in rosters or "make_between" not in extra)
+            # So can a hoop it only knew by its looks: at Hanna 4 of 7 strong reads there were right.
+            certain = certain and not reads[e["id"]].get("hoop_matched")
             if who:
                 extra.update(film_jersey=who, film_sure=certain)
                 named += 1
