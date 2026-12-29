@@ -364,7 +364,29 @@ def learn_hoops(film: Path, times: list[float], most: int = 6, tries: int = 16) 
         # One faint find proves nothing. A real hoop is where the model has a hunch in several baskets.
         if len({k for k, t, f in stills if f and at(match_hoop(t, [look]), f)}) >= min(3, len(times)):
             kept.append(look)
-    return kept
+    return _one_at_a_time(kept, [(top, finds) for _, top, finds in stills], at)
+
+
+def _one_at_a_time(looks: list[dict], stills: list[tuple[np.ndarray, list]], at: Callable) -> list[dict]:
+    """Throw out things that aren't hoops, like a dark poster on a white wall. The two hoops are never in
+    the same picture, so when two looks turn up in different places at once, one is wrong: the one the
+    model has a hunch about less often."""
+    seen = [[match_hoop(top, [look]) for top, _ in stills] for look in looks]
+
+    def trust(i: int) -> float:
+        hits = [at(rim, finds) for rim, (_, finds) in zip(seen[i], stills) if rim]
+        return sum(hits) / max(1, len(hits))
+
+    def clash(i: int, j: int) -> bool:
+        both = [(a, b) for a, b in zip(seen[i], seen[j]) if a and b]
+        apart = sum(abs(a[0] + a[2] - b[0] - b[2]) > 160 or abs(a[1] - b[1]) > 80 for a, b in both)
+        return apart >= 3 and apart > 0.2 * min(sum(r is not None for r in seen[i]), sum(r is not None for r in seen[j]))
+
+    good: list[int] = []
+    for i in sorted(range(len(looks)), key=trust, reverse=True):
+        if not any(clash(i, j) for j in good):
+            good.append(i)
+    return [looks[i] for i in sorted(good)]
 
 
 def _shooter(make: int, path: list, tracks: list[dict], white: bool) -> tuple[int, dict] | None:
