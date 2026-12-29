@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { gameAgainst, otherTeam } from "@/lib/baskets";
+import { gameAgainst, otherTeam, type Basket } from "@/lib/baskets";
 import { habits } from "@/lib/clipTags";
 import { loadScoutReports, REPORT_BUCKET, reportFolder } from "@/lib/scoutReports";
 import { codesIn } from "@/lib/shareCode";
+import { fmtDate } from "@/lib/season";
 import { gameStills } from "@/lib/stills";
 import { filmLinks, loadShared } from "@/lib/sharedScout";
 import type { Game } from "@/lib/types";
 import ClipLinks from "@/components/ClipLinks";
+import GameScoring from "@/components/GameScoring";
 import PlayerCard from "@/components/PlayerCard";
 import PlayTypes from "@/components/PlayTypes";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
@@ -28,7 +30,7 @@ const LinkOff = () => (
 /** What players see from the coach's link, with no login: the scouted team's players, their clips, and the players' page. */
 export default async function SharedScout({ params, searchParams }: PageProps<"/s/[token]">) {
   await connection(); // the coach can turn the link off at any time
-  const [{ token }, { player, view }] = await Promise.all([params, searchParams]);
+  const [{ token }, { player, view, game }] = await Promise.all([params, searchParams]);
   const codes = codesIn(token);
   if (codes.length > 1) {
     const teams = (await Promise.all(codes.map(async (code) => {
@@ -47,7 +49,9 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
   const { supabase, team: t, tags, rows, against, us, teamId } = shared;
   const home = `/s/${token}`;
   const reports = await loadScoutReports(supabase, teamId, t.name, false);
-  const links = { report: reports.players ? `${home}?view=report` : null, stats: `${home}?view=stats`, all: `${home}?view=all`, other: against.length ? { href: `${home}?view=other`, label: otherTeam(against) } : null, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
+  // Both teams' baskets are needed for the score, so only games with the other team's are offered.
+  const scoringGames = [...new Map(against.map((e) => [e.game_id, e])).values()].filter((e) => t.games.includes(e.game_id));
+  const links = { report: reports.players ? `${home}?view=report` : null, stats: `${home}?view=stats`, all: `${home}?view=all`, scoring: scoringGames.length ? `${home}?view=scoring` : null, other: against.length ? { href: `${home}?view=other`, label: otherTeam(against) } : null, player: (j: string) => `${home}?player=${encodeURIComponent(j)}` };
   const back = { href: home, label: "Back to all players" };
   const p = t.players.find((x) => x.jersey === player);
 
@@ -72,6 +76,27 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
           </div>
         </ClipLinks>
       </div>
+    );
+  }
+  if (view === "scoring" && scoringGames.length) {
+    const one = scoringGames.length === 1 ? scoringGames[0] : scoringGames.find((e) => e.game_id === game);
+    const vs = (e: Basket) => gameAgainst(e.games, us);
+    if (!one) {
+      return (
+        <div className="space-y-3">
+          <ScoutHead team={t} at="scoring" links={links} back={back} />
+          <p className="muted">Pick a game to watch every {t.name} basket in order, with the score building.</p>
+          <ul className="flex flex-wrap gap-2">
+            {scoringGames.map((e) => <li key={e.game_id}><Link className="btn-ghost" href={`${links.scoring}&game=${e.game_id}`}>vs {vs(e)}, {fmtDate(e.games.game_date)}</Link></li>)}
+          </ul>
+        </div>
+      );
+    }
+    const both = [...t.baskets, ...against].filter((e) => e.game_id === one.game_id);
+    return (
+      <ClipLinks links={await filmLinks(supabase, both)}>
+        <GameScoring baskets={both} tags={tags} names={{ us: vs(one), opp: t.name }} back={home} />
+      </ClipLinks>
     );
   }
   if (view === "other" && against.length) {
@@ -107,6 +132,7 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
         <span className="flex flex-wrap gap-2 sm:ml-auto">
           {links.report && <Link href={links.report} className="btn-ghost">Scouting report</Link>}
           <Link href={links.stats} className="btn-ghost">Stats</Link>
+          {links.scoring && <Link href={links.scoring} className="btn-ghost">Scoring progression</Link>}
           {links.other && <Link href={links.other.href} className="btn-ghost">{links.other.label} baskets</Link>}
           <Link href={links.all} className="btn">Watch the whole team</Link>
         </span>
