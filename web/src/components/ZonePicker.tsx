@@ -62,8 +62,8 @@ export default function ZonePicker({ value, fromFilm = false, points, suggested,
     <>
       <button ref={btn} type="button" aria-expanded={!!at} aria-haspopup="dialog" onClick={toggle}
         className={`flex min-h-9 w-full items-center gap-2 rounded-lg border px-2.5 text-left text-sm lg:min-h-8 ${value ? "border-accent/60 bg-accent/10" : "border-line text-white/75 hover:border-accent/60 hover:text-white"}`}>
-        <span className="text-white/55">Zone</span>
-        <span className="min-w-0 flex-1 truncate">{value ? <>{ZONE[value].name}{fromFilm && <span className="text-white/50">, from film</span>}</> : suggested ? <span className="text-accent-2">{ZONE[suggested].name}?</span> : "Tap to pick"}</span>
+        <span className="text-white/55">{fromFilm ? "Film zone" : "Zone"}</span>
+        <span className="min-w-0 flex-1 truncate">{value ? ZONE[value].name : suggested ? <span className="text-accent-2">{ZONE[suggested].name}?</span> : "Tap to pick"}</span>
         <kbd className="hidden font-mono text-[10px] text-white/40 sm:inline">W</kbd>
       </button>
       {at && (
@@ -90,7 +90,7 @@ export default function ZonePicker({ value, fromFilm = false, points, suggested,
               <circle cx={sx(0)} cy={sy(0)} r={0.75} stroke="var(--accent)" strokeWidth={0.25} />
             </g>
           </svg>
-          <p className="mt-2 text-xs text-white/55">Basket at the top. Left and right are as you face it.</p>
+          <p className="mt-2 text-xs text-white/55">{fromFilm && "Your Mac read this from the film. Tap the right zone if it is off. "}Basket at the top. Left and right are as you face it.</p>
         </div>
       )}
     </>

@@ -44,11 +44,14 @@ THREE_R, LANE, FT_LINE, LOW, CORNER = 19.75, 6.0, 13.75, 7.0, 3.0
 OFF_LINE = 4.0  # a two this far behind the line, or a three this far inside it, was somebody else
 
 
-def pick_spot(read: dict | None, number: str | None = None) -> list[float] | None:
-    """Where the shooter stood, in feet from the rim. When we know his number, the player wearing it counts for more."""
+def pick_spot(read: dict | None, number: str | None = None, points: int | None = None) -> list[float] | None:
+    """Where the shooter stood, in feet from the rim. When we know his number, the player wearing it counts for more.
+    Nobody made a three from inside the line, so whoever stood there isn't the shooter."""
     best, spot = 0.0, None
     for m in (read or {}).get("maybe") or []:
         votes = m.get("votes") or {}
+        if m.get("spot") and not zone_of(*m["spot"], points):
+            continue
         w = m["chance"] * (0.2 + (votes.get(number, 0.0) / (sum(votes.values()) + 0.35) if number else 0.0))
         if w > best:
             best, spot = w, m.get("spot")

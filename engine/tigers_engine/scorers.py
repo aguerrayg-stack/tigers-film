@@ -27,6 +27,7 @@ import onnxruntime as ort
 from scipy.optimize import linear_sum_assignment
 
 from .court import Court, feet_at, learn_court, views_at
+from .gym import Gym
 from .picks import READER
 
 MODELS = Path(__file__).parent / "models"
@@ -645,12 +646,19 @@ def coreml_ok(film: Path, t: float) -> bool:
     return bool(a) and same >= 0.9 * len(a) and len(b) <= 1.15 * len(a) + 1 and b_s < a_s
 
 
-def _court(models: Models, film: Path, times: list[float], log: Callable[[str], None]) -> Court | None:
-    """The court, from frames just before baskets, when the picture shows a hoop. Zones are extra: no court, no harm."""
+def _court(models: Models, film: Path, times: list[float], hoops: list[dict] | Gym | None, log: Callable[[str], None]) -> Court | None:
+    """The court, from frames just before baskets. Zones are extra: no court, no harm."""
+    def rims(im: np.ndarray) -> list[list[float]]:
+        found = [b[:5] for b in models.ball_and_rim(im) if b[5] == RIM]
+        if hoops and not any(b[4] > 0.4 for b in found):  # the model can miss the same hoop all game
+            known = match_hoop(_shrink(im), hoops) if isinstance(hoops, list) else hoops.rim(im)
+            if known:
+                found.append([*known[:4], max(0.5, known[4])])
+        return found
+
     try:
-        some = times[:: max(1, -(-len(times) // 30))]
-        stills = [im for t in some if (im := next(film_frames(film, max(0.0, t - 2.5), 0.1), None)) is not None]
-        return learn_court(stills, lambda im: [b[:5] for b in models.ball_and_rim(im) if b[5] == RIM], log)
+        some = times[:: max(1, -(-len(times) // 36))]
+        return learn_court([im for t in some if (im := still(film, max(0.0, t - 2.5))) is not None], rims, log)
     except Exception as e:  # noqa: BLE001
         log(f"couldn't find the court lines: {e}")
         return None
@@ -667,9 +675,13 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
     from .shooters import read_shot
     models = Models(coreml=bool(job.get("coreml")))
     left = any(not Path(b["out"]).exists() and not b.get("rebound") for b in job["baskets"])
-    hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left else []
-    log(f"learned {len(hoops)} looks at the hoops from {len(job.get('makes') or job['baskets'])} baskets")
-    court = _court(models, film, job.get("makes") or [float(b["t"]) for b in job["baskets"]], log) if left else None
+    gym = None
+    if job.get("gym") and left and Path(job["gym"]).exists():  # what the shot finder learned about this gym
+        gym = Gym.load(Path(job["gym"]), lambda t: next(film_frames(film, t, 0.05), None))
+        gym = gym if len({k.hoop for k in gym.known}) == 2 else None
+    hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left and not gym else []
+    log("learned the gym around both hoops" if gym else f"learned {len(hoops)} looks at the hoops from {len(job.get('makes') or job['baskets'])} baskets")
+    court = _court(models, film, job.get("makes") or [float(b["t"]) for b in job["baskets"]], gym or hoops, log) if left else None
     for b in job["baskets"]:
         out = Path(b["out"])
         if out.exists():
@@ -678,7 +690,7 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         if b.get("rebound"):
             r = read_rebound(models, film, float(b["t"]), b.get("rim"))
         elif b.get("miss"):
-            r = read_shot(models, film, float(b["t"]), hoops, court)
+            r = read_shot(models, film, float(b["t"]), gym or hoops, court)
         else:
             r = read_basket(models, film, float(b["t"]), b.get("between"), hoops, court)
         tmp = out.with_suffix(".tmp")

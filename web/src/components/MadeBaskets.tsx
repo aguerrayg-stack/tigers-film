@@ -181,8 +181,8 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
 
   async function findMakes() {
     // Finding again replaces every basket that isn't confirmed, and its play types go with it.
-    const lose = events.filter((e) => !e.confirmed_at && (e.extra?.assist || e.extra?.shot_spot_by === "zone" || tags.get(e.id)?.some((t) => t.by === "coach"))).length;
-    if (lose && !window.confirm(`You put play types, assists or zones on ${lose} basket${lose === 1 ? "" : "s"} you haven't confirmed. Finding again starts those over. Go ahead?`)) return;
+    const lose = events.filter((e) => !e.confirmed_at && (e.extra?.assist || e.extra?.shot_spot_by === "zone" || e.extra?.trim || tags.get(e.id)?.some((t) => t.by === "coach"))).length;
+    if (lose && !window.confirm(`You put play types, assists, zones or trims on ${lose} basket${lose === 1 ? "" : "s"} you haven't confirmed. Finding again starts those over. Go ahead?`)) return;
     setBusy(true); setMsg(null);
     const supabase = createClient();
     await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);

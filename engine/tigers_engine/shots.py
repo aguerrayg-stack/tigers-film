@@ -21,15 +21,17 @@ import cv2
 import numpy as np
 import onnxruntime as ort
 
-from . import graphic
+from . import graphic, gym as gyms
 from .scoreboard import LAYOUTS, Layout, read_digit, segment_levels
-from .scorers import FPS, HOOP_EVERY, HOOP_TOP, MODELS, _shrink, film_frames, learn_hoops, match_hoop
+from .scorers import (FPS, HOOP_EVERY, HOOP_RED, HOOP_TOP, MODELS, _red, _rim_finds, _shrink, film_frames, learn_hoops,
+                      match_hoop)
 
 BALL, RIM = 0, 1
 AROUND = 640  # size of the picture around the rim
 WIDE = (736, 1280)  # the whole picture, shrunk, to find the rim
 RIM_TOP = 700  # a rim is never lower in the picture than this
 CLOCK_EVERY = FPS // 2
+GYM_EVERY = 15  # look which hoop this is, and whether the rim is where it should be
 CLOCK_LOOKS = 4  # LED digits flicker, so the clock is the brightest of this many frames in a row
 
 
@@ -189,34 +191,81 @@ def spot_hoop(im: np.ndarray, hoops: list[dict], near: list[float] | None = None
     return rim and [rim[0] + x0, rim[1] + y0, rim[2] + x0, rim[3] + y0, *rim[4:]]
 
 
-def watch(finder: Finder, film: Path, start: float, dur: float, clock: Clock, hoops: list[dict] | None = None) -> dict:
-    """Ball and rim finds for a piece of film: {"t0", "n" frames, "f": [frame, finds], "clock", "matched"}.
-    `matched` counts the frames where only a hoop's looks gave it away."""
-    out, rim, lost, n, matched = [], None, 99, 0, 0
+def learn_gym(film: Path, makes: list[float], keep: Path) -> gyms.Gym:
+    """Pictures of both hoops from around the made baskets. They are kept in `keep`, so a restart calls the
+    same hoop by the same name."""
+    def still(t: float) -> np.ndarray | None:
+        return next(film_frames(film, max(0.0, t), 0.05), None)
+
+    if keep.exists():
+        return gyms.Gym.load(keep, still)
+    finder = Finder(threads=4)
+
+    gym, seen = gyms.Gym(), []
+    for around in ((-4, -2, 0.5, 2.5), (-5.5, -3, 1.5, 4)):  # more pictures when the first ones don't show both
+        for t in makes[:: -(-len(makes) // 40)] if makes else []:
+            for s in around:
+                if (im := still(t + s)) is not None:
+                    rims = [b for b in _rim_finds(finder, im) if b[1] > 12 and _red(im, b) >= HOOP_RED]
+                    seen.append((max(0.0, t + s), gyms.look(im), rims))
+        gym = gyms.learn(seen)
+        if len({k.hoop for k in gym.known}) == 2:
+            break
+    gym.save(keep)
+    return gym
+
+
+def watch(finder: Finder, film: Path, start: float, dur: float, clock: Clock, hoops: list[dict] | None = None,
+          gym: gyms.Gym | None = None) -> dict:
+    """Ball and rim finds for a piece of film: {"t0", "n" frames, "f": [frame, finds], "clock", "matched", "hoop"}.
+    `matched` counts the frames where only a hoop's looks or the gym around it gave it away, and `hoop` is
+    [frame, "L" or "R"] where the gym told which hoop it was."""
+    out, rim, lost, n, matched, sides = [], None, 99, 0, 0, []
     for im in film_frames(film, start, dur):
         clock.see(n, start + n / FPS, im)
+        place, asked = None, False
+        if gym and gym.known and n % GYM_EVERY == 0:
+            place, asked = gym.find(im), True
+            if place:
+                sides.append([n, place[1]])
+                there = place[0] if gyms.in_picture(place[0]) else None
+                if there is None or (rim is not None and not gyms.same(there, rim) and abs(there[0] - rim[0]) > 150):
+                    rim, lost = there, 0 if there else 99  # what it followed was no hoop, or the hoop is gone
         if (rim is None or lost > 5) and n % 10 == 0:
             seen = finder.whole(im)
-            rim = finder.find_rim(im, seen)
-            if rim is None and hoops and (rim := spot_hoop(im, hoops)):
-                seen = [b for b in seen if b[5] != RIM] + [rim]
+            rim = None
+            if gym and gym.known and (place or (not asked and (place := gym.find(im)))):
+                rim = place[0] if gyms.in_picture(place[0]) else None
+            else:
+                rim = finder.find_rim(im, seen) or (spot_hoop(im, hoops) if hoops else None)
+            if rim is not None and rim not in seen:
                 matched += 1
+                seen = [b for b in seen if b[5] != RIM] + [rim]
+            elif place and rim is None:
+                seen = [b for b in seen if b[5] != RIM]
             out.append([n, seen])
             lost = 0 if rim else lost
         if rim is not None:
             cx, cy = (rim[0] + rim[2]) / 2, (rim[1] + rim[3]) / 2
             seen = finder.around(im, *_corner(cx, cy))
             rims = [b for b in seen if b[5] == RIM and b[4] > 0.3 and abs((b[0] + b[2]) / 2 - cx) < 200]
-            if not rims and hoops and n % HOOP_EVERY == 0 and (hoop := spot_hoop(im, hoops, rim)):
-                seen, rims = [b for b in seen if b[5] != RIM] + [hoop], [hoop]
-                matched += 1
+            if not rims and n % HOOP_EVERY == 0:
+                hoop = None
+                if gym and gym.known:
+                    hoop = place[0] if place else None if asked else gym.rim(im)
+                    hoop = hoop if hoop and gyms.in_picture(hoop) else None
+                elif hoops:
+                    hoop = spot_hoop(im, hoops, rim)
+                if hoop:
+                    seen, rims = [b for b in seen if b[5] != RIM] + [hoop], [hoop]
+                    matched += 1
             if rims:
                 rim, lost = max(rims, key=lambda b: b[4]), 0
             else:
                 lost += 1
             out.append([n, seen])
         n += 1
-    return {"t0": start, "n": n, "f": out, "clock": clock.out, "matched": matched}
+    return {"t0": start, "n": n, "f": out, "clock": clock.out, "matched": matched, "hoop": sides}
 
 
 def pick_layout(film: Path, at: list[float]) -> Layout | None:
@@ -248,13 +297,20 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
     log(f"game clock: {'score graphic' if shown else 'scoreboard' if layout and layout.clock else 'not readable'}")
     n = workers()
     finders = [Finder() for _ in range(n)]
-    hoops = learn_hoops(film, job.get("makes") or job["looks"])
-    log(f"learned {len(hoops)} looks at the hoops")
+    makes = job.get("makes") or job["looks"]
+    gym = learn_gym(film, makes, Path(job["gym"])) if job.get("gym") else gyms.Gym()
+    known = [k.hoop for k in gym.known]
+    log(f"learned the gym around {len(set(known))} hoops from {len(known)} pictures")
+    if len(set(known)) < 2:  # one hoop alone would hide the other
+        gym = gyms.Gym()
+    hoops = [] if gym.known else learn_hoops(film, makes)
+    if hoops:
+        log(f"learned {len(hoops)} looks at the hoops")
 
     def run(p: dict) -> None:
         t0, finder = time.time(), finders.pop()
         try:
-            seen = watch(finder, film, float(p["start"]), float(p["dur"]), Clock(layout, shown), hoops)
+            seen = watch(finder, film, float(p["start"]), float(p["dur"]), Clock(layout, shown), hoops, gym)
             out = Path(p["out"])
             tmp = out.with_suffix(".tmp")
             tmp.write_text(json.dumps(seen))
