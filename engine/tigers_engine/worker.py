@@ -395,7 +395,7 @@ class Engine:
         log.info("Watching %d minutes of %s for missed shots", len(pieces), src.name)
         looks = [m.t for m in makes[:: max(1, len(makes) // 12)]][:12]
         task = {"film": str(src), "duration": f.get("duration_s"), "scoreboard": game.get("scoreboard"), "looks": looks,
-                "makes": [m.t for m in makes], "pieces": pieces}
+                "makes": [m.t for m in makes], "pieces": pieces, "gym": str(work / f"gym-f{FINDER}.json")}
         outs = [Path(p["out"]) for p in pieces]
         if not self._run_slow("shots", task, work, job, outs, share=0.6):
             done = sum(p.exists() for p in outs)
@@ -413,12 +413,12 @@ class Engine:
             # The other team's score isn't in the picture, so there is no telling their makes from their misses
             misses = [s for s in misses if s.side == one_team]
 
-        old = (self.db.table("events").select("id, clip_path, t_event_s, confirmed_at, extra").eq("game_id", game["id"])
+        old = (self.db.table("events").select("*").eq("game_id", game["id"])
                .eq("source", "auto").in_("type", MISSED).execute().data)
-        touched = [e for e in old if e["confirmed_at"] or (e["extra"] or {}).get("rejected") or (e["extra"] or {}).get("rebound")]
-        tagged = {r["event_id"] for r in self.db.table("event_tags").select("event_id, events!inner(game_id)")
-                  .eq("events.game_id", game["id"]).execute().data}
-        touched += [e for e in old if e["id"] in tagged and e not in touched]
+        used = {r["event_id"] for table in ("event_tags", "playlist_items", "annotations")
+                for r in self.db.table(table).select("event_id, events!inner(game_id)")
+                .eq("events.game_id", game["id"]).execute().data}
+        touched = [e for e in old if worked_on(e) or e["id"] in used]
         self._remove_events([e for e in old if e not in touched])
         rows = [miss_event(game["id"], s) for s in misses if not any(abs(float(e["t_event_s"]) - s.t) < 1.5 for e in touched)]
         for i in range(0, len(rows), 100):
@@ -476,7 +476,7 @@ class Engine:
         outs = {e["id"]: work / f"shooter-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
         try:
             coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
-            task = {"film": str(src), "makes": [m.t for m in makes], "baskets": [
+            task = {"film": str(src), "makes": [m.t for m in makes], "gym": str(work / f"gym-f{FINDER}.json"), "baskets": [
                 {"t": float(e["t_event_s"]), "miss": True, "out": str(outs[e["id"]])} for e in todo]}
             log.info("Reading the shooter on %d missed shots", len(todo))
             files = list(outs.values())
@@ -679,6 +679,16 @@ def score_change(e: dict) -> Make:
         return Make(t, float(between[0]), float(between[1]), e["side"], e["points"], e.get("period"), usual=0.0)
     hidden = float(x.get("board_hidden_s") or 0)
     return Make(t, t - 5.5 - (hidden if hidden > 4 else 0), t - 0.4, e["side"], e["points"], e.get("period"))
+
+
+def worked_on(e: dict) -> bool:
+    """Whether the coach has changed anything on a miss. Whatever the engine didn't write itself counts, so a
+    new kind of edit is safe before anyone thinks of it here."""
+    columns = ("confirmed_at", "title", "note", "jersey_read", "player_id", "assist_player_id", "defender_player_id",
+               "shot_x", "shot_y", "zone")
+    mine = ("finder", "fouled")
+    return any(e.get(c) is not None for c in columns) or any(
+        v not in (None, False) and k not in mine and not k.startswith("film_") for k, v in (e["extra"] or {}).items())
 
 
 def miss_event(game_id: str, s) -> dict:

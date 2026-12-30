@@ -12,6 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .gym import Gym
 from .picks import READER
 from .scorers import (BALL, FPS, HOOP_EVERY, RIM, Models, _describe, _path_back, _rims, _shrink, _tracks,
                       film_frames, match_hoop, name_shooter)
@@ -44,7 +45,7 @@ class Seen:
     reads: np.ndarray = field(default_factory=lambda: np.zeros((0, 22), np.float32))
 
 
-def look(models: Models, film: Path, t: float, hoops: list[dict] | None = None) -> Seen:
+def look(models: Models, film: Path, t: float, hoops: list[dict] | Gym | None = None) -> Seen:
     start = max(0.0, t - BEFORE)
     s = Seen(start, round((t - start) * FPS))
     crops: list[np.ndarray] = []
@@ -53,7 +54,7 @@ def look(models: Models, film: Path, t: float, hoops: list[dict] | None = None) 
         if near:
             s.finds[i] = models.ball_and_rim(im)
             if hoops and i % HOOP_EVERY == 0 and not any(b[5] == RIM and b[4] > 0.3 for b in s.finds[i]):
-                if rim := match_hoop(_shrink(im), hoops):
+                if rim := hoops.rim(im) if isinstance(hoops, Gym) else match_hoop(_shrink(im), hoops):
                     s.finds[i] = [b for b in s.finds[i] if b[5] != RIM] + [rim]
         if i % 5 == 0 or (near and i % 5 == 2):
             s.people.append((i, [e for p in models.players(im) if (e := _describe(im, p, crops))]))
@@ -79,5 +80,5 @@ def who(s: Seen) -> dict:
     return out
 
 
-def read_shot(models: Models, film: Path, t: float, hoops: list[dict] | None = None) -> dict:
+def read_shot(models: Models, film: Path, t: float, hoops: list[dict] | Gym | None = None) -> dict:
     return {"reader": READER, "t": t, **who(look(models, film, t, hoops))}

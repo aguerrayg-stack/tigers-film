@@ -149,7 +149,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
   const setSide = (e: ClipEvent, side: "us" | "opp") => {
     const { scorer_key: _k, scorer_label: _l, rebound: _r, ...rest } = e.extra ?? {};
     void _k; void _l; void _r;
-    return save(e, { side, jersey_read: null, title: null, confirmed_at: null, extra: rest }, "team change");
+    return save(e, { side, jersey_read: null, title: null, confirmed_at: null, extra: { ...rest, side_by: "coach" } }, "team change");
   };
   const setRebound = (e: ClipEvent, r: Rebound | null) => {
     const { rebound: _r, ...rest } = e.extra ?? {};
