@@ -1,13 +1,15 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Barlow, Barlow_Condensed, Geist_Mono } from "next/font/google";
 import { Suspense } from "react";
 import Link from "next/link";
 import { getSession } from "@/lib/supabase/server";
-import NavLinks, { AppOnly, TabBar } from "@/components/NavLinks";
+import NavLinks, { AddButtons, AppOnly, TabBar } from "@/components/NavLinks";
 import { Wordmark } from "@/components/Logo";
 import "./globals.css";
 
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
+const barlow = Barlow({ variable: "--font-barlow", subsets: ["latin"], weight: ["400", "500", "600", "700", "800"] });
+const condensed = Barlow_Condensed({ variable: "--font-condensed-face", subsets: ["latin"], weight: ["600", "700"] });
+const display = Barlow_Condensed({ variable: "--font-display-face", subsets: ["latin"], weight: "800", style: "italic" });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
@@ -16,21 +18,23 @@ export const metadata: Metadata = {
   description: "War Room: game film, Tiger Tally stats, shot charts and clips for the Mercedes Tigers",
   appleWebApp: { title: "War Room", statusBarStyle: "black-translucent" },
 };
-export const viewport: Viewport = { themeColor: "#070b14" };
+export const viewport: Viewport = { themeColor: "#0b0b0d" };
 
 async function Nav() {
-  const { user, team, role } = await getSession();
+  const { team, role } = await getSession();
   return (
     <>
       {team && <NavLinks />}
       <span className="ml-auto" />
-      {user && (
-        <form action="/auth/signout" method="post" className="shrink-0">
-          <button className="rounded-md px-2.5 py-1.5 text-white/60 transition hover:bg-white/5 hover:text-white">Sign out</button>
-        </form>
-      )}
-      {team && role === "coach" && <Link href="/games/new" className="btn-ghost shrink-0 py-1.5 font-semibold">+ Add</Link>}
+      {team && role === "coach" && <AddButtons />}
     </>
+  );
+}
+
+async function SignOut() {
+  const { user } = await getSession();
+  return user && (
+    <form action="/auth/signout" method="post" className="mt-2"><button className="px-3 py-2 text-sm text-white/60 underline underline-offset-4 hover:text-white">Sign out</button></form>
   );
 }
 
@@ -41,14 +45,13 @@ async function PhoneTabs() {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="en" className={`${barlow.variable} ${condensed.variable} ${display.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col font-sans">
-        <header className="sticky top-0 z-30 border-b border-line/80 bg-background/75 backdrop-blur-md">
-          <div className="h-0.5 bg-gradient-to-r from-accent via-accent-2 to-transparent" />
-          <nav className="shell mx-auto flex items-center gap-x-3 px-4 py-2.5 text-sm">
+        <header className="sticky top-0 z-30 site-head bg-background">
+          <nav className="shell mx-auto flex items-center gap-x-3 px-4 py-3">
             <Suspense fallback={<Wordmark />}>
               <AppOnly onLink={<Wordmark />}>
-                <Link href="/" className="mr-2 shrink-0" aria-label="War Room home"><Wordmark /></Link>
+                <Link href="/" className="mr-3 shrink-0" aria-label="War Room, open the scout room"><Wordmark /></Link>
                 <Suspense><Nav /></Suspense>
               </AppOnly>
             </Suspense>
@@ -59,6 +62,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </main>
         <footer className="border-t border-line/60 pt-4 pb-20 text-center md:pb-4 text-xs text-white/35">
           War Room · Mercedes Tigers basketball
+          <Suspense><AppOnly><SignOut /></AppOnly></Suspense>
         </footer>
         {/* Outside the header, whose blur would trap a fixed bar inside it. */}
         <Suspense><AppOnly><PhoneTabs /></AppOnly></Suspense>

@@ -6,6 +6,7 @@ import { getSession } from "@/lib/supabase/server";
 import { fmtDate, seasonFor } from "@/lib/season";
 import { loadSeason, seasonGames } from "@/lib/seasonShots";
 import { ZONES, addZones, emptyZones, filmShots, fmtPct, teamZones, zonesOfLine, zonesOfShots, type ZoneTotals } from "@/lib/shots";
+import { TeamTabs } from "@/components/ScoutTabs";
 import SeasonChart from "@/components/SeasonChart";
 
 export const metadata = { title: "Shot charts" };
@@ -84,6 +85,7 @@ export default async function SeasonShots({ searchParams }: PageProps<"/shots">)
 
   return (
     <div data-wide className="space-y-4 pt-4">
+      <TeamTabs at="shots" />
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold">Shot charts</h1>
         <span className="muted">{season}, {games.length} game{games.length === 1 ? "" : "s"}</span>

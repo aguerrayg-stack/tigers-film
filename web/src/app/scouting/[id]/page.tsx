@@ -1,89 +1,129 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { io } from "next/cache";
 import { getSession } from "@/lib/supabase/server";
-import { inGame, loadBaskets, opponentRosters, sameTeam, scoutHref, scoutedTeams } from "@/lib/baskets";
-import { habits, loadClipTags } from "@/lib/clipTags";
+import { inGame, loadBaskets, makes, opponentRosters, sameTeam, scoutHref, scoutedTeams } from "@/lib/baskets";
+import { habits, loadTags } from "@/lib/clipTags";
+import { oncePerFoul } from "@/lib/fouls";
 import { isScouting, loadGames } from "@/lib/games";
+import { loadScoutStats } from "@/lib/scoutStats";
+import { roomHref, roomTeams, scoutMenu, type Tool } from "@/lib/scoutRoom";
 import { fmtDate } from "@/lib/season";
+import { gameStills } from "@/lib/stills";
 import { theirResult } from "@/components/GameCard";
 import GameVisuals from "@/components/GameVisuals";
+import PlayerSelect from "@/components/PlayerSelect";
+import ShareScout from "@/components/ShareScout";
+import Thumb from "@/components/Thumb";
 import ZoneBoard from "@/components/ZoneBoard";
-import { loadScoutStats } from "@/lib/scoutStats";
-import PlayerCard from "@/components/PlayerCard";
 
-export const metadata = { title: "Scouting" };
+export const metadata = { title: "Scout room" };
 
-/** One scouted game: a card for each of their players who scored in it, or in every game of theirs on film. */
-export default async function ScoutedGame({ params, searchParams }: PageProps<"/scouting/[id]">) {
-  const { id } = await params, every = (await searchParams).games === "all";
+/** The scout room: one team at a time, its players to pick from, and every tool for it in the menu. */
+export default async function ScoutRoom({ params, searchParams }: PageProps<"/scouting/[id]">) {
+  const { id } = await params, sp = await searchParams;
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
+  await io(); // upcoming games depend on today's date
   const [games, baskets] = await Promise.all([loadGames(supabase, team.id), loadBaskets(supabase, team.id)]);
   const g = games.find((x) => x.id === id);
   if (!g) notFound();
+  const teams = roomTeams(games, baskets, g.season), here = teams.find((x) => sameTeam(x.name, g.opponent));
+  if (!here) notFound();
+  const isCoach = role === "coach", view = (["shots", "stats", "share"] as const).find((v) => v === sp.view);
+  if (view === "share" && !isCoach) redirect(`/scouting/${id}`);
   const t = scoutedTeams(baskets, g.season, await opponentRosters(supabase, team.id, g.season)).find((x) => sameTeam(x.name, g.opponent));
-  if (!t && !isScouting(g)) notFound();
-  const theirs = games.filter((x) => t?.games.includes(x.id)), all = every && theirs.length > 1;
-  const show = t && (all ? t : inGame(t, id));
-  const inView = all ? theirs : [g];
-  const [tags, stats] = await Promise.all([loadClipTags(supabase, show?.games ?? []), loadScoutStats(supabase, inView)]);
+  const theirs = here.games, all = sp.games === "all" && theirs.length > 1;
+  const show = t && (all ? t : inGame(t, id)), only = all ? undefined : id;
+  const [{ labels: tags, tally }, stats, stills] = await Promise.all([
+    loadTags(supabase, (view === "share" ? t : show)?.games ?? []), view === "shots" || view === "stats" ? loadScoutStats(supabase, all ? theirs : [g]) : null,
+    gameStills(supabase, baskets, [id, ...teams.map((x) => x.games[0].id)]),
+  ]);
   const against = (x: typeof g) => (isScouting(x) ? x.other_team || "other team" : team.short_name || team.name);
-  const film = isScouting(g) ? `/scouting/${id}/film` : `/games/${id}`;
-  const left = show ? [...show.toCheck.values()].reduce((a, b) => a + b, 0) : 0;
-  const only = all ? undefined : id;
-  const howMany = theirs.length === 2 ? "Both" : `All ${theirs.length}`;
-  const seg = (on: boolean) => ({ className: `seg shrink-0 ${on ? "seg-on" : ""}`, "aria-current": on ? ("page" as const) : undefined });
+  const film = isScouting(g) ? `/scouting/${id}/film` : `/games/${id}`, toCheck = [...(show?.toCheck ?? [])], left = toCheck.reduce((n, [, x]) => n + x, 0);
+  // With every game showing, the film tools open the first one that still has baskets to check.
+  const work = games.find((x) => x.id === (all ? toCheck.find(([, n]) => n > 0)?.[0] ?? id : id)) ?? g;
+  const menu = scoutMenu({ team: here.name, game: id, all, scouting: isScouting(g), isCoach, left })
+    .map((m) => (m.key === "tag" ? { ...m, href: `${isScouting(work) ? `/scouting/${work.id}/film` : `/games/${work.id}`}?tab=film` } : m));
+  const at: Tool = view ?? "players", howMany = theirs.length === 2 ? "Both" : `All ${theirs.length}`;
+  const assists = !!show?.players.some((p) => p.assists > 0);
+  const players = (show?.players ?? []).map((p) => {
+    const m = makes(p.baskets);
+    return { jersey: p.jersey, name: p.name, ...m, assists: assists ? p.assists : null, clips: oncePerFoul(p.baskets, (e) => e).clips.length,
+      habits: habits(p.baskets.map((e) => e.id), tags).split(", ").filter(Boolean), href: scoutHref(show!.name, p.jersey, only) };
+  }).sort((a, b) => b.points - a.points);
+  const still = stills.get(id), hasPlayers = players.length > 0;
+  const seg = (on: boolean) => ({ className: `seg shrink-0 !py-1 ${on ? "seg-on" : ""}`, "aria-current": on ? ("page" as const) : undefined });
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-bold">
-            <Link href="/scouting" aria-label="Back to scouting" className="mr-2 text-white/50 hover:text-accent">‹</Link>
-            {g.opponent}{!all && <span className="font-normal text-white/50"> vs {against(g)}</span>}
-          </h1>
-          <p className="muted">{all ? `${howMany} games on film` : [theirResult(g), fmtDate(g.game_date)].filter(Boolean).join(", ")}</p>
-        </div>
-        <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
-          {!all && show && show.baskets.length > 0 && <Link href={`${film}?watch=scoring`} className="btn-ghost">Scoring progression</Link>}
-          {role === "coach" && !all && <Link href={film} className="btn-ghost">Film and tags</Link>}
-          {t && <Link href={`${scoutHref(t.name)}?view=report`} className="btn-ghost">Scouting report</Link>}
-          {show && show.baskets.length > 0 && <Link href={scoutHref(show.name, undefined, only)} className="btn order-first sm:order-none">Watch the whole team</Link>}
-        </span>
+    <div data-room className={`room ${at === "players" ? "room-select" : "room-view"}`}>
+      <div className="room-back" aria-hidden="true">{still && <Thumb event={still.event} url={still.url} className="h-full w-full !aspect-auto !rounded-none" />}</div>
+      {at === "players" && hasPlayers && <div className="room-slash" aria-hidden="true" />}
+      <div className="room-side">
+        <h1 className={here.name.length > 8 ? "long" : ""}>{here.name}</h1>
+        <p className="room-when">{here.next ? `${fmtDate(here.next.game_date)}, ${here.next.location === "away" ? "away" : here.next.location === "neutral" ? "neutral site" : "home"}`
+          : all ? `${theirs.length} games on film` : [theirResult(g), `vs ${against(g)}`, fmtDate(g.game_date)].filter(Boolean).join(", ")}</p>
+        {(theirs.length > 1 || here.next) && (
+          <nav aria-label="Which film" className="mt-2 -ml-2.5 flex flex-wrap gap-1">
+            {theirs.length > 1 && <Link href={`/scouting/${id}?games=all${view ? `&view=${view}` : ""}`} {...seg(all)}>{howMany} games</Link>}
+            {theirs.map((x) => <Link key={x.id} href={`/scouting/${x.id}${view ? `?view=${view}` : ""}`} {...seg(!all && x.id === id)}>vs {against(x)}</Link>)}
+          </nav>
+        )}
+        <nav aria-label="Scouting tools" className="room-menu">
+          {menu.map((m) => <Link key={m.key} href={m.href} aria-current={m.key === at ? "page" : undefined} className={`display ${m.key === at ? "on" : ""}`}><span>{m.label}</span>{m.note && <small>{m.note}</small>}</Link>)}
+        </nav>
       </div>
 
-      {theirs.length > 1 && (
-        <nav aria-label="Which game" className="flex flex-wrap gap-1 text-sm">
-          {theirs.map((x) => <Link key={x.id} href={`/scouting/${x.id}`} {...seg(!all && x.id === id)}>vs {against(x)}</Link>)}
-          <Link href={`/scouting/${id}?games=all`} {...seg(all)}>{howMany} games</Link>
-        </nav>
-      )}
+      {at === "players" && (hasPlayers ? <PlayerSelect key={`${id} ${all}`} players={players} /> : (
+        <div className="room-none">
+          <p className="display text-4xl">{left ? `${left} baskets to check` : "No baskets yet"}</p>
+          <p className="mt-2 mb-4">{left ? "Pick who scored and each player joins this screen." : "Link the film in Setup and your Mac finds the baskets."}</p>
+          {isCoach && <Link href={left ? `${film}?tab=film` : `${film}?tab=setup`} className="btn">{left ? "Pick who scored" : "Go to Setup"}</Link>}
+        </div>
+      ))}
 
-      {show && show.players.length > 0 && (
-        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-          {show.players.map((p) => <li key={p.jersey}><PlayerCard p={p} assists={show.players.some((x) => x.assists > 0)} href={scoutHref(show.name, p.jersey, only)} note={habits(p.baskets.map((e) => e.id), tags)} /></li>)}
-        </ul>
-      )}
-      {left > 0 ? [...show!.toCheck].map(([game, n]) => (
-        <p key={game} className="rounded-2xl bg-panel p-4 text-sm text-white/70">
-          {n} basket{n === 1 ? "" : "s"} {n === 1 ? "has" : "have"} no scorer yet. <Link href={isScouting(games.find((x) => x.id === game)!) ? `/scouting/${game}/film` : `/games/${game}`} className="font-semibold text-accent hover:underline">Pick who scored</Link> and {n === 1 ? "it joins" : "they join"} their player cards.
-        </p>
-      )) : !show?.players.length && (
-        <p className="rounded-2xl bg-panel p-4 text-sm text-white/70">No baskets from this film yet. <Link href={`${film}?tab=setup`} className="font-semibold text-accent hover:underline">Go to Setup</Link></p>
-      )}
-      {stats.scores.some((s) => s.side === "opp") && (
-        <div className="space-y-4 pt-2">
-          <GameVisuals scores={stats.scores} names={{ opp: g.opponent, us: all ? "Opponents" : against(g) }} lead="opp" flow={false} both={false}
-            court={stats.shots.length > 0 && (
-              <ZoneBoard shots={stats.shots} makesOnly={stats.makesOnly}
-                note={[
-                  stats.readByFilm > 0 && `${stats.readByFilm} of these zones were read from the film, so a few may be off. Fix one with the Zone button on its clip.`,
-                  stats.noZone > 0 && `${stats.made - stats.noZone} of ${stats.made} made baskets have a zone. Pick the rest while you tag.`,
-                ].filter(Boolean).join(" ") || undefined} />
-            )} />
-          {!stats.shots.length && <p className="rounded-2xl bg-panel p-4 text-sm text-white/70">Want their shot zones here? <Link href={film} className="font-semibold text-accent hover:underline">Open the film</Link> and pick a zone for each basket, or have your Mac read them: Setup, then Read zones from film.</p>}
+      {view === "share" && (
+        <div className="room-body">
+          <h2 className="mb-3">Share</h2>
+          {t ? <ShareScout inline teamId={team.id} opponent={t.name} season={g.season} tallyTags={tally.filter((r) => t.baskets.some((e) => e.id === r.event_id))} eventIds={t.baskets.map((e) => e.id)} />
+            : <p className="rounded-2xl bg-panel p-4">Name some scorers first, then there are clips to share.</p>}
         </div>
       )}
+      {stats && (
+        <div className="room-body space-y-4">
+          {view === "shots" && (
+            <>
+              <div className="flex flex-wrap items-baseline gap-x-4"><h2>Shots</h2>{!all && <Link href={`${film}?tab=shots`} className="ml-auto text-white/70 hover:text-accent">Both teams&apos; shot charts</Link>}</div>
+              {stats.shots.length > 0 ? (
+                <div className="max-w-3xl"><ZoneBoard shots={stats.shots} makesOnly={stats.makesOnly}
+                  note={[
+                    stats.readByFilm > 0 && `${stats.readByFilm} of these zones were read from the film, so a few may be off. Fix one with the Zone button on its clip.`,
+                    stats.noZone > 0 && `${stats.made - stats.noZone} of ${stats.made} made baskets have a zone. Pick the rest while you tag.`,
+                  ].filter(Boolean).join(" ") || undefined} /></div>
+              ) : <p className="rounded-2xl bg-panel p-4">No shot zones yet. <Link href={`${film}?tab=film`} className="font-semibold text-accent hover:underline">Open the film</Link> and pick a zone for each basket, or have your Mac read them: Setup, then Read zones from film.</p>}
+            </>
+          )}
+          {view === "stats" && (
+            <>
+              <div className="flex flex-wrap items-baseline gap-x-4"><h2>Stats</h2>{!all && <Link href={`${film}?tab=stats`} className="ml-auto text-white/70 hover:text-accent">Box score and play types</Link>}</div>
+              {stats.scores.some((s) => s.side === "opp") ? <GameVisuals scores={stats.scores} names={{ opp: g.opponent, us: all ? "Opponents" : against(g) }} lead="opp" flow={false} both={false} />
+                : <p className="rounded-2xl bg-panel p-4">No baskets from this film yet.</p>}
+            </>
+          )}
+        </div>
+      )}
+
+      <nav aria-label="Teams" className="room-teams">
+        {teams.map((x) => {
+          const s = stills.get(x.games[0].id), on = x === here;
+          return (
+            <Link key={x.name} href={roomHref(x)} aria-current={on ? "true" : undefined} className={on ? "room-team room-team-on" : "room-team"}>
+              {s && <Thumb event={s.event} url={s.url} className="room-pic" />}
+              <span className="room-label"><b className="display">{x.name}</b><span>{x.next ? `Next: ${fmtDate(x.next.game_date)}` : x.games.length > 1 ? `${x.games.length} games` : isScouting(x.games[0]) ? `vs ${against(x.games[0])}` : `Played ${fmtDate(x.games[0].game_date)}`}</span></span>
+            </Link>
+          );
+        })}
+      </nav>
     </div>
   );
 }

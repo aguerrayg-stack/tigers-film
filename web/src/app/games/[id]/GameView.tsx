@@ -1,4 +1,6 @@
 import Link from "next/link";
+import ScoutTabs from "@/components/ScoutTabs";
+import { scoutMenu } from "@/lib/scoutRoom";
 import { notFound, redirect } from "next/navigation";
 import { getSession } from "@/lib/supabase/server";
 import type { ClipEvent, EngineFile, EngineJob, Game, OppPlayer, StatLine } from "@/lib/types";
@@ -120,6 +122,9 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
           )}
           <span className="text-sm text-white/60">{fmtDate(g.game_date)}{g.kind !== "game" ? ` · ${scouting ? "scouting film" : g.kind}` : ""}</span>
         </div>
+        {scouting ? (
+          <div className="pb-2 lg:ml-auto lg:py-2"><ScoutTabs items={scoutMenu({ team: g.opponent, game: g.id, all: false, scouting, isCoach })} at={tab === "film" ? (sp.watch === "scoring" ? "progression" : "tag") : tab} /></div>
+        ) : (
         <nav className="flex w-full gap-1 text-[15px] lg:ml-auto lg:w-auto" aria-label="Game sections">
           {TABS.map(([k, label]) => (
             <Link key={k} href={href(k)} scroll={false} aria-current={tab === k ? "page" : undefined}
@@ -129,11 +134,12 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
             </Link>
           ))}
         </nav>
+        )}
       </div>
 
       {tab === "film" && (
         <>
-          {showMisses ? <MissedShots key="misses" {...missProps} switcher={switcher} /> : auto.length > 0 ? <MadeBaskets key="film" {...basketProps} switcher={switcher} openScoring={sp.watch === "scoring"} /> : (
+          {showMisses ? <MissedShots key="misses" {...missProps} switcher={switcher} /> : auto.length > 0 ? <MadeBaskets key={`film ${sp.watch}`} {...basketProps} switcher={switcher} openScoring={sp.watch === "scoring"} /> : (
             <section className="card space-y-2">
               <h2 className="text-lg font-semibold">No baskets yet</h2>
               <p className="muted">{hasFilm ? "The film is linked. Have your Mac find the made baskets, and they show up here." : "Link the game film first. Your Mac finds the made baskets and they show up here."}</p>

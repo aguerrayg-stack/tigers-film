@@ -5,6 +5,7 @@ import { getSession } from "@/lib/supabase/server";
 import { loadBaskets } from "@/lib/baskets";
 import { basketFacts, currentSeason, isScouting, isUpcoming, loadGames, needsScore, recordOf } from "@/lib/games";
 import { gameStills } from "@/lib/stills";
+import { TeamTabs } from "@/components/ScoutTabs";
 import GameCard, { GAME_CARDS, SmallGameCard } from "@/components/GameCard";
 
 export const metadata = { title: "Games" };
@@ -28,6 +29,7 @@ export default async function Games({ searchParams }: PageProps<"/games">) {
   const { w, l } = recordOf(games.filter((g) => g.season === season));
   return (
     <div className="space-y-6">
+      <TeamTabs at="games" />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h1 className="text-2xl font-bold">Games</h1>
         <span className="muted">{season} record {w}-{l}</span>

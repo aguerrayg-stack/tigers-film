@@ -1,5 +1,6 @@
 import { getSession } from "@/lib/supabase/server";
 import { seasonFor } from "@/lib/season";
+import { TeamTabs } from "@/components/ScoutTabs";
 import { addPlayer, removePlayer } from "../actions";
 
 export const metadata = { title: "Roster" };
@@ -13,6 +14,7 @@ export default async function Roster() {
   const players = (data ?? []).sort((a, b) => Number(a.jersey_number) - Number(b.jersey_number));
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+      <div className="lg:col-span-2"><TeamTabs at="roster" /></div>
       <div>
         <h1 className="mb-1 text-2xl font-bold">Roster <span className="muted">{season}</span></h1>
         <p className="mb-4 muted">Tally lines link to players by jersey number.</p>
