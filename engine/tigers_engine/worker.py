@@ -413,12 +413,12 @@ class Engine:
             # The other team's score isn't in the picture, so there is no telling their makes from their misses
             misses = [s for s in misses if s.side == one_team]
 
-        old = (self.db.table("events").select("id, clip_path, t_event_s, confirmed_at, extra").eq("game_id", game["id"])
+        old = (self.db.table("events").select("*").eq("game_id", game["id"])
                .eq("source", "auto").in_("type", MISSED).execute().data)
-        touched = [e for e in old if e["confirmed_at"] or (e["extra"] or {}).get("rejected") or (e["extra"] or {}).get("rebound")]
-        tagged = {r["event_id"] for r in self.db.table("event_tags").select("event_id, events!inner(game_id)")
-                  .eq("events.game_id", game["id"]).execute().data}
-        touched += [e for e in old if e["id"] in tagged and e not in touched]
+        used = {r["event_id"] for table in ("event_tags", "playlist_items", "annotations")
+                for r in self.db.table(table).select("event_id, events!inner(game_id)")
+                .eq("events.game_id", game["id"]).execute().data}
+        touched = [e for e in old if worked_on(e) or e["id"] in used]
         self._remove_events([e for e in old if e not in touched])
         rows = [miss_event(game["id"], s) for s in misses if not any(abs(float(e["t_event_s"]) - s.t) < 1.5 for e in touched)]
         for i in range(0, len(rows), 100):
@@ -631,6 +631,16 @@ def score_change(e: dict) -> Make:
         return Make(t, float(between[0]), float(between[1]), e["side"], e["points"], e.get("period"), usual=0.0)
     hidden = float(x.get("board_hidden_s") or 0)
     return Make(t, t - 5.5 - (hidden if hidden > 4 else 0), t - 0.4, e["side"], e["points"], e.get("period"))
+
+
+def worked_on(e: dict) -> bool:
+    """Whether the coach has changed anything on a miss. Whatever the engine didn't write itself counts, so a
+    new kind of edit is safe before anyone thinks of it here."""
+    columns = ("confirmed_at", "title", "note", "jersey_read", "player_id", "assist_player_id", "defender_player_id",
+               "shot_x", "shot_y", "zone")
+    mine = ("finder", "fouled")
+    return any(e.get(c) is not None for c in columns) or any(
+        v not in (None, False) and k not in mine and not k.startswith("film_") for k, v in (e["extra"] or {}).items())
 
 
 def miss_event(game_id: str, s) -> dict:
