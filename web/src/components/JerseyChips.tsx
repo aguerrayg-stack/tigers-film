@@ -9,13 +9,13 @@ export const HINT = "border-accent bg-accent/15 text-accent-2";
 export const PLAIN = "border-line bg-white/[0.02] text-white/75 hover:border-accent/60 hover:text-white";
 
 /** One team's jersey numbers, one tap each, and a box for a number that isn't there. Tapping the lit one clears it. */
-export default function JerseyChips({ title, side, players, value, hint, hintFrom, what, busy, onPick }: {
-  title: React.ReactNode; side: "us" | "opp"; players: Scorer[]; value?: string | null; /** A number to suggest while nothing is picked, and where it is from. */
-  hint?: string; hintFrom: string; /** For screen readers, such as "Rebound by". */ what: string; busy: boolean; onPick: (s: Scorer | null) => void;
+export default function JerseyChips({ title, side, players, value, hints = [], hintFrom, what, busy, onPick }: {
+  title: React.ReactNode; side: "us" | "opp"; players: Scorer[]; value?: string | null; /** Numbers to suggest while nothing is picked, and where they are from. */
+  hints?: (string | undefined)[]; hintFrom: string; /** For screen readers, such as "Rebound by". */ what: string; busy: boolean; onPick: (s: Scorer | null) => void;
 }) {
   const [num, setNum] = useState("");
   const list = players.filter((s) => s.side === side && s.jersey);
-  for (const j of [value, hint]) if (j && !list.some((s) => s.jersey === j)) list.push(scorerByNumber(side, j));
+  for (const j of [value, ...hints]) if (j && !list.some((s) => s.jersey === j)) list.push(scorerByNumber(side, j));
   list.sort((a, b) => Number(a.jersey) - Number(b.jersey));
   return (
     <div className="space-y-1">
@@ -34,7 +34,7 @@ export default function JerseyChips({ title, side, players, value, hint, hintFro
       </div>
       <div className="flex flex-wrap gap-1.5 lg:gap-1">
       {list.map((s) => {
-        const on = value === s.jersey, hinted = !value && hint === s.jersey;
+        const on = value === s.jersey, hinted = !value && hints.includes(s.jersey!);
         return (
           <button key={s.jersey} type="button" disabled={busy} aria-pressed={on} aria-label={`${what} ${s.label}`} onClick={() => onPick(on ? null : s)}
             title={hinted ? `${s.label}, ${hintFrom}. Tap to keep it.` : s.label} className={`${CHIP} ${on ? LIT : hinted ? HINT : PLAIN}`}>{s.jersey}</button>

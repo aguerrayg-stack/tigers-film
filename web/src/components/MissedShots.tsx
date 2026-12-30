@@ -265,7 +265,7 @@ function Shooter({ e, side, scorers, busy, onPick }: {
   return (
     <div role="group" aria-label="Who missed it">
       <JerseyChips title={guess ? `Who missed it? The film looks like #${guess}.` : "Who missed it?"} side={side} players={scorers} value={picked}
-        hint={guess} hintFrom="the best guess from the film" what="Missed by" busy={busy} onPick={(s) => onPick(e, s)} />
+        hints={[guess]} hintFrom="the best guess from the film" what="Missed by" busy={busy} onPick={(s) => onPick(e, s)} />
     </div>
   );
 }
