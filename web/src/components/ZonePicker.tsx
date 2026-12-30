@@ -10,7 +10,8 @@ export function zoneChange(id: ZoneId | null) {
   const z = id && ZONE[id];
   return {
     cols: { shot_x: z ? z.spot[0] : null, shot_y: z ? z.spot[1] : null, zone: z ? z.fine : null },
-    extra: { shot_zone: id ?? undefined, shot_spot_by: id ? "zone" : undefined },
+    // A cleared zone stays cleared: the film doesn't fill it in again.
+    extra: { shot_zone: id ?? undefined, shot_spot_by: id ? "zone" as const : "none" as const },
   };
 }
 
@@ -21,9 +22,12 @@ export function zoneOfClip(e: ClipEvent): ZoneId | null {
   return e.shot_x != null && e.shot_y != null ? zoneIdOf({ x: e.shot_x, y: e.shot_y, zone: (e.zone ?? null) as FineZone | null }) : null;
 }
 
+/** Nobody has looked at this zone yet: it is the film's best read. */
+export const zoneFromFilm = (e: ClipEvent) => e.extra?.shot_spot_by === "film" && zoneOfClip(e) != null;
+
 /** Where the shot was taken: one tap on a small court that opens over the film, so the tags keep their room. W opens it. */
-export default function ZonePicker({ value, points, suggested, onPick }: {
-  value: ZoneId | null; /** 2 or 3 when the shot's worth is known: only those zones can be picked. */ points?: number; /** Zone the Tiger Tally has. */ suggested?: ZoneId | null;
+export default function ZonePicker({ value, fromFilm = false, points, suggested, onPick }: {
+  value: ZoneId | null; /** The Mac read it from the film. */ fromFilm?: boolean; /** 2 or 3 when the shot's worth is known: only those zones can be picked. */ points?: number; /** Zone the Tiger Tally has. */ suggested?: ZoneId | null;
   onPick: (z: ZoneId | null) => void;
 }) {
   const btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
@@ -52,12 +56,13 @@ export default function ZonePicker({ value, points, suggested, onPick }: {
     return () => window.removeEventListener("pointerdown", away);
   }, [at]);
 
-  const pick = (z: ZoneId) => { onPick(z === value ? null : z); setAt(null); };
+  // Tapping the film's own zone says it is right.
+  const pick = (z: ZoneId) => { onPick(z === value && !fromFilm ? null : z); setAt(null); };
   return (
     <>
       <button ref={btn} type="button" aria-expanded={!!at} aria-haspopup="dialog" onClick={toggle}
         className={`flex min-h-9 w-full items-center gap-2 rounded-lg border px-2.5 text-left text-sm lg:min-h-8 ${value ? "border-accent/60 bg-accent/10" : "border-line text-white/75 hover:border-accent/60 hover:text-white"}`}>
-        <span className="text-white/55">Zone</span>
+        <span className="text-white/55">{fromFilm ? "Film zone" : "Zone"}</span>
         <span className="min-w-0 flex-1 truncate">{value ? ZONE[value].name : suggested ? <span className="text-accent-2">{ZONE[suggested].name}?</span> : "Tap to pick"}</span>
         <kbd className="hidden font-mono text-[10px] text-white/40 sm:inline">W</kbd>
       </button>
@@ -85,7 +90,7 @@ export default function ZonePicker({ value, points, suggested, onPick }: {
               <circle cx={sx(0)} cy={sy(0)} r={0.75} stroke="var(--accent)" strokeWidth={0.25} />
             </g>
           </svg>
-          <p className="mt-2 text-xs text-white/55">Basket at the top. Left and right are as you face it.</p>
+          <p className="mt-2 text-xs text-white/55">{fromFilm && "Your Mac read this from the film. Tap the right zone if it is off. "}Basket at the top. Left and right are as you face it.</p>
         </div>
       )}
     </>

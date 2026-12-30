@@ -32,8 +32,11 @@ export type EventExtra = {
   play?: Play; ft_pair?: boolean;
   /** Who made the pass, or "none" when the coach looked and there was no assist. */
   assist?: { jersey: string; label: string } | "none";
-  /** Court zone the coach picked for the shot (lib/zones.ts). shot_x and shot_y are then only the middle of that zone, not a real spot. */
-  shot_zone?: string; shot_spot_by?: string;
+  /**
+   * Court zone of the shot (lib/zones.ts), and who said so: "zone" the coach (shot_x and shot_y are then only the middle of it),
+   * "film" the Mac, "tally", "coach" a spot tapped on the court, or "none" when the coach cleared it.
+   */
+  shot_zone?: string; shot_spot_by?: "zone" | "film" | "tally" | "coach" | "none"; film_zones?: number;
   /** The part of the clip the coach kept, in film seconds. */
   trim?: { from?: number; to?: number };
   /** Coach said this clip is not a basket. Kept so it can be put back. */

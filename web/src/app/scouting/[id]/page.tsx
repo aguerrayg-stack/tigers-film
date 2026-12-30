@@ -76,9 +76,12 @@ export default async function ScoutedGame({ params, searchParams }: PageProps<"/
           <GameVisuals scores={stats.scores} names={{ opp: g.opponent, us: all ? "Opponents" : against(g) }} lead="opp" flow={false} both={false}
             court={stats.shots.length > 0 && (
               <ZoneBoard shots={stats.shots} makesOnly={stats.makesOnly}
-                note={stats.noZone > 0 ? `${stats.made - stats.noZone} of ${stats.made} made baskets have a zone. Pick the rest while you tag.` : undefined} />
+                note={[
+                  stats.readByFilm > 0 && `${stats.readByFilm} of these zones were read from the film, so a few may be off. Fix one with the Zone button on its clip.`,
+                  stats.noZone > 0 && `${stats.made - stats.noZone} of ${stats.made} made baskets have a zone. Pick the rest while you tag.`,
+                ].filter(Boolean).join(" ") || undefined} />
             )} />
-          {!stats.shots.length && <p className="rounded-2xl bg-panel p-4 text-sm text-white/70">Want their shot zones here? <Link href={film} className="font-semibold text-accent hover:underline">Open the film</Link> and pick a zone for each basket.</p>}
+          {!stats.shots.length && <p className="rounded-2xl bg-panel p-4 text-sm text-white/70">Want their shot zones here? <Link href={film} className="font-semibold text-accent hover:underline">Open the film</Link> and pick a zone for each basket, or have your Mac read them: Setup, then Read zones from film.</p>}
         </div>
       )}
     </div>

@@ -26,6 +26,8 @@ import numpy as np
 import onnxruntime as ort
 from scipy.optimize import linear_sum_assignment
 
+from .court import Court, feet_at, learn_court, views_at
+from .gym import Gym
 from .picks import READER
 
 MODELS = Path(__file__).parent / "models"
@@ -117,6 +119,11 @@ def film_frames(film: Path, start: float, dur: float) -> Iterator[np.ndarray]:
     finally:
         proc.stdout.close()
         proc.wait()
+
+
+def still(film: Path, t: float) -> np.ndarray | None:
+    frames = list(film_frames(film, t, 1.2 / FPS))
+    return frames[0].copy() if frames else None
 
 
 # ---------- players: shirt color, number crops, tracks ----------
@@ -543,18 +550,36 @@ def _votes(track: dict, at: int, reads: np.ndarray) -> dict[str, float]:
     return {z: round(v, 3) for z, v in out.items() if v > 0.01}
 
 
+def _feet(track: dict, at: int) -> list[float]:
+    """The bottom middle of him in the picture when he let go."""
+    x0, _, x1, y1 = track["e"][int(np.argmin([abs(f - at) for f in track["f"]]))]["b"]
+    return [round(float(x0 + x1) / 2, 1), round(float(y1), 1)]
+
+
+def place(film: Path, start: float, read: dict, court: Court | None) -> dict:
+    """Add where on the court each possible shooter stood, in feet, to what the reader saw."""
+    if not court or not court.ends:
+        return read
+    view = views_at(lambda f: still(film, start + f / FPS), court)
+    for color in ("white", "dark"):
+        for m in (read.get(color) or {}).get("maybe", []):
+            if m["chance"] >= 0.1 and (v := view(m["let_go"])) is not None:
+                m["spot"] = feet_at(v, *m["feet"])
+    return read
+
+
 def name_shooter(make: int, path: list, tracks: list[dict], white: bool, reads: np.ndarray, start: float) -> dict | None:
     """What picks.py needs to name the shooter in that color. `start` is the film time of frame 0."""
     found = shooters(make, path, tracks, white)
     if not found:
         return None
-    maybe = [{"chance": round(p, 3), "votes": _votes(t, f, reads)} for p, f, t in found if p >= 0.02]
+    maybe = [{"chance": round(p, 3), "votes": _votes(t, f, reads), "let_go": f, "feet": _feet(t, f)} for p, f, t in found if p >= 0.02]
     # Who held it last says which team scored, even when another player is the likelier shooter.
     return {"let_go": round(start + max(f for _, f, _ in found) / FPS, 2), "votes": maybe[0]["votes"], "maybe": maybe}
 
 
 def read_basket(models: Models, film: Path, t_event: float, between: list[float] | None = None,
-                hoops: list[dict] | None = None) -> dict:
+                hoops: list[dict] | None = None, court: Court | None = None) -> dict:
     """What the film shows for one basket, for a shooter in white and one in dark. `t_event` is when the
     scoreboard changed; `between` says when the ball can have gone in, if that isn't just before."""
     lo, hi = between or (t_event - MAKE_S[0], t_event - MAKE_S[1])
@@ -580,6 +605,14 @@ def read_basket(models: Models, film: Path, t_event: float, between: list[float]
             finds[f] = [b for b in finds[f] if b[5] != RIM] + [rim]
         out["hoop_matched"] = len(seen)
         shot = _ball_path(finds, first, last)
+    if not shot and court and court.ends:
+        # The court lines say where the rim is even when it blends into the wall
+        rims = {f: rim for f in range(max(0, first - 40), last + 3, 10)
+                if (im := still(film, start + f / FPS)) is not None and (rim := court.rim(im))}
+        for f, rim in rims.items():
+            finds[f] = [b for b in finds.get(f, []) if b[5] != RIM] + [[*rim, 0.9, RIM]]
+        out["hoop_matched"] = len(rims)
+        shot = _ball_path(finds, first, last)
     if not shot:
         return out
     make, path = shot
@@ -588,7 +621,7 @@ def read_basket(models: Models, film: Path, t_event: float, between: list[float]
     reads = models.read_numbers(crops)
     for color in ("white", "dark"):
         out[color] = name_shooter(make, path, tracks, color == "white", reads, start)
-    return out
+    return place(film, start, out, court)
 
 
 # ---------- running it ----------
@@ -613,6 +646,24 @@ def coreml_ok(film: Path, t: float) -> bool:
     return bool(a) and same >= 0.9 * len(a) and len(b) <= 1.15 * len(a) + 1 and b_s < a_s
 
 
+def _court(models: Models, film: Path, times: list[float], hoops: list[dict] | Gym | None, log: Callable[[str], None]) -> Court | None:
+    """The court, from frames just before baskets. Zones are extra: no court, no harm."""
+    def rims(im: np.ndarray) -> list[list[float]]:
+        found = [b[:5] for b in models.ball_and_rim(im) if b[5] == RIM]
+        if hoops and not any(b[4] > 0.4 for b in found):  # the model can miss the same hoop all game
+            known = match_hoop(_shrink(im), hoops) if isinstance(hoops, list) else hoops.rim(im)
+            if known:
+                found.append([*known[:4], max(0.5, known[4])])
+        return found
+
+    try:
+        some = times[:: max(1, -(-len(times) // 36))]
+        return learn_court([im for t in some if (im := still(film, max(0.0, t - 2.5))) is not None], rims, log)
+    except Exception as e:  # noqa: BLE001
+        log(f"couldn't find the court lines: {e}")
+        return None
+
+
 def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=True)) -> None:
     job = json.loads(Path(argv[0]).read_text())
     film = Path(job["film"])
@@ -620,7 +671,6 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         ok = coreml_ok(film, float(job["check_coreml"]))
         Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
         return
-    from .gym import Gym
     from .rebounders import read_rebound  # these use this module too
     from .shooters import read_shot
     models = Models(coreml=bool(job.get("coreml")))
@@ -631,6 +681,7 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         gym = gym if len({k.hoop for k in gym.known}) == 2 else None
     hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left and not gym else []
     log("learned the gym around both hoops" if gym else f"learned {len(hoops)} looks at the hoops from {len(job.get('makes') or job['baskets'])} baskets")
+    court = _court(models, film, job.get("makes") or [float(b["t"]) for b in job["baskets"]], gym or hoops, log) if left else None
     for b in job["baskets"]:
         out = Path(b["out"])
         if out.exists():
@@ -639,9 +690,9 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         if b.get("rebound"):
             r = read_rebound(models, film, float(b["t"]), b.get("rim"))
         elif b.get("miss"):
-            r = read_shot(models, film, float(b["t"]), gym or hoops)
+            r = read_shot(models, film, float(b["t"]), gym or hoops, court)
         else:
-            r = read_basket(models, film, float(b["t"]), b.get("between"), hoops)
+            r = read_basket(models, film, float(b["t"]), b.get("between"), hoops, court)
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)

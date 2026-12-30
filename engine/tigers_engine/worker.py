@@ -21,7 +21,7 @@ from . import __version__, graphic
 from .config import Config
 from .misses import FINDER, FPS, Make, clock_text, find_rebounds, find_shots, read_pieces, sort_shots
 from .network import dropped, wait_when_offline
-from .picks import READER, pick_number, white_side
+from .picks import READER, ZONES, pick_number, pick_spot, white_side, zone_of
 from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
 from .video import VIDEO_EXT, cut_clip, probe, thumbnail
 
@@ -314,39 +314,42 @@ class Engine:
         return msg
 
     def read_scorers(self, job: dict) -> str:
-        """Read who made each basket off the jerseys in the film. Runs for hours, one basket at a time,
-        in its own process; other jobs still run meanwhile, and a restart carries on where it stopped."""
+        """Read who made each basket off the jerseys in the film, and which zone it came from. Shots that only
+        need a zone, misses too, are read again for that. Runs for hours, one shot at a time, in its own
+        process; other jobs still run meanwhile, and a restart carries on where it stopped."""
         film = self._film(job)
         if not film:
             return "Game has no Mac film linked."
         game, f, src = film
-        found = (self.db.table("events").select("id, side, points, t_event_s, confirmed_at, extra")
-                 .eq("game_id", game["id"]).eq("source", "auto").in_("type", MADE).order("t_event_s").execute().data)
+        shots = (self.db.table("events").select("id, type, side, points, t_event_s, confirmed_at, jersey_read, shot_x, extra")
+                 .eq("game_id", game["id"]).eq("source", "auto").in_("type", [*MADE, *MISSED]).order("t_event_s").execute().data)
+        found = [e for e in shots if e["type"] in MADE]
         todo = [e for e in found if wants_reading(e)]
-        if not todo:
+        zones = [e for e in shots if wants_zone(e) and e not in todo]
+        if not todo and not zones:
             return "Nothing new to read: every basket from the field has a scorer or was read already."
 
         work = self.cfg.work / "scorers" / game["id"]
         work.mkdir(parents=True, exist_ok=True)
-        outs = {e["id"]: work / f"{e['id']}-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
-        log.info("Reading scorers for %d baskets in %s", len(todo), src.name)
+        outs = {e["id"]: work / f"{e['id']}-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in [*todo, *zones]}
+        log.info("Reading scorers for %d baskets and only zones for %d shots in %s", len(todo), len(zones), src.name)
         makes = [float(e["t_event_s"]) for e in found if e["t_event_s"] is not None]  # all of them show the hoops
         task = {"film": str(src), "makes": makes, "baskets": [
-            {"t": float(e["t_event_s"]), "between": (e["extra"] or {}).get("make_between"), "out": str(outs[e["id"]])}
-            for e in todo]}
-        coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
+            {"t": float(e["t_event_s"]), "between": (e["extra"] or {}).get("make_between"), "miss": e["type"] in MISSED,
+             "out": str(outs[e["id"]])} for e in [*todo, *zones]]}
+        coreml = self._use_coreml(src, float((todo or zones)[0]["t_event_s"]), work)
         ok = self._run_slow("scorers", {**task, "coreml": coreml}, work, job, list(outs.values()))
         if not ok and coreml:
             log.warning("The reader stopped on the graphics chip; carrying on with the processor")
             self._coreml_file().write_text(json.dumps({"coreml": False, "version": __version__}))
             ok = self._run_slow("scorers", {**task, "coreml": False}, work, job, list(outs.values()))
         reads = {i: json.loads(p.read_text()) for i, p in outs.items() if p.exists()}
-        if not ok and len(reads) < len(todo):
-            raise RuntimeError(f"The scorer reader stopped after {len(reads)} of {len(todo)} baskets. "
+        if not ok and len(reads) < len(outs):
+            raise RuntimeError(f"The scorer reader stopped after {len(reads)} of {len(outs)} shots. "
                                f"Press Read scorers again to carry on; see the engine log on {self.cfg.host}.")
 
         home = "opp" if game.get("location") == "away" else "us"
-        white = white_side([(e["side"], reads[e["id"]]) for e in todo], home)
+        white = white_side([(e["side"], reads[e["id"]]) for e in [*todo, *(z for z in zones if z["type"] in MADE)]], home)
         rosters = self._rosters(game)
         named = sure = 0
         for e in todo:
@@ -367,10 +370,36 @@ class Engine:
                 named += 1
                 sure += certain
             self.db.table("events").update({"extra": extra}).eq("id", e["id"]).is_("confirmed_at", "null").execute()
+        placed = self._save_zones([*todo, *zones], reads, white, rosters)
         shutil.rmtree(work, ignore_errors=True)
-        msg = f"Read the film for {len(todo)} baskets: sure of {sure}, best guess on {named - sure}, no number on {len(todo) - named}."
+        msg = (f"Read the film for {len(todo)} baskets: sure of {sure}, best guess on {named - sure}, no number on {len(todo) - named}. "
+               if todo else "") + f"Read the zone of {placed} of {len(outs)} shots."
         log.info("%s vs %s: %s", game["game_date"], game["opponent"], msg)
         return msg
+
+    def _save_zones(self, shots: list[dict], reads: dict[str, dict], white: str, rosters: dict[str, set[str]]) -> int:
+        """Save the zone of each shot the film placed on the court, unless the coach or the Tally already has one."""
+        if not any("spot" in m for r in reads.values() for c in ("white", "dark") for m in (r.get(c) or {}).get("maybe") or []):
+            return 0  # the court lines weren't found, so leave these to be read again some day
+        placed = 0
+        for e in shots:
+            read = reads.get(e["id"])
+            fresh = self.db.table("events").select("side, points, type, jersey_read, confirmed_at, shot_x, extra").eq("id", e["id"]).execute().data
+            if not read or not fresh or fresh[0]["side"] != e["side"] or not zone_open(fresh[0]):
+                continue
+            now_ = fresh[0]
+            seen = read.get("white" if white == e["side"] else "dark")
+            who = now_["jersey_read"] if now_["confirmed_at"] else pick_number(seen, rosters.get(e["side"]))[0]
+            worth = None if now_["type"] in MISSED else 2 if (now_["extra"] or {}).get("play") == "and_one" else now_["points"]
+            spot = pick_spot(seen, who, worth)
+            zone = spot and zone_of(*spot, worth)
+            change: dict = {"extra": {**(now_["extra"] or {}), "film_zones": ZONES}}
+            if zone:
+                change.update(shot_x=spot[0], shot_y=spot[1], zone=zone[1])
+                change["extra"].update(shot_zone=zone[0], shot_spot_by="film")
+                placed += 1
+            self.db.table("events").update(change).eq("id", e["id"]).execute()
+        return placed
 
     def find_misses(self, job: dict) -> str:
         """Watch the film for shots, take out the ones that went in, cut a clip of each miss and read who shot it."""
@@ -500,10 +529,11 @@ class Engine:
                     extra.update(film_jersey=who, film_sure=False)
                     named += 1
                 self.db.table("events").update({"extra": extra}).eq("id", e["id"]).is_("confirmed_at", "null").execute()
+            placed = self._save_zones(todo, reads, white, rosters)
         except Exception as e:  # noqa: BLE001
             log.warning("Couldn't read the shooters: %s", e)
             return " The shooters couldn't be read this time."
-        return f" Suggested a shooter on {named} of them." + self._read_rebounders(job, game, src, work, rims, white, coreml, rosters)
+        return f" Suggested a shooter on {named} of them" + (f", and read the zone of {placed}." if placed else ".") + self._read_rebounders(job, game, src, work, rims, white, coreml, rosters)
 
     def _read_rebounders(self, job: dict, game: dict, src: Path, work: Path, rims: dict, white: str, coreml: bool,
                          rosters: dict[str, set[str]]) -> str:
@@ -664,6 +694,20 @@ def wants_reading(e: dict) -> bool:
             and float(x.get("board_hidden_s") or 0) <= 4 and x.get("film_reader") != READER)
 
 
+def zone_open(e: dict) -> bool:
+    """The coach hasn't picked, or cleared, this shot's zone, and neither has the Tally."""
+    by = (e.get("extra") or {}).get("shot_spot_by")
+    return by == "film" or (by is None and e.get("shot_x") is None)
+
+
+def wants_zone(e: dict) -> bool:
+    """Shots from the field the film hasn't been asked about yet, whether or not the scorer is known."""
+    x = e.get("extra") or {}
+    fg = e.get("points") in (2, 3) and not str(x.get("play") or "").startswith("ft") if e["type"] in MADE else e["type"] == "missed_fg"
+    return (fg and e.get("side") in ("us", "opp") and e.get("t_event_s") is not None and not x.get("rejected")
+            and float(x.get("board_hidden_s") or 0) <= 4 and x.get("film_zones") != ZONES and zone_open(e))
+
+
 def counts_as_make(e: dict) -> bool:
     return (e.get("side") in ("us", "opp") and (e.get("points") or 0) > 0 and e.get("t_event_s") is not None
             and not (e.get("extra") or {}).get("rejected"))
@@ -686,7 +730,10 @@ def worked_on(e: dict) -> bool:
     new kind of edit is safe before anyone thinks of it here."""
     columns = ("confirmed_at", "title", "note", "jersey_read", "player_id", "assist_player_id", "defender_player_id",
                "shot_x", "shot_y", "zone")
-    mine = ("finder", "fouled")
+    mine = ["finder", "fouled"]
+    if (e["extra"] or {}).get("shot_spot_by") == "film":  # the engine put that zone there
+        columns = columns[:-3]
+        mine += ["shot_zone", "shot_spot_by"]
     return any(e.get(c) is not None for c in columns) or any(
         v not in (None, False) and k not in mine and not k.startswith("film_") for k, v in (e["extra"] or {}).items())
 
