@@ -140,3 +140,25 @@ export function parseTallyHistory(json: unknown, ourNames: string[] = ["tigers",
   }
   return out;
 }
+
+/** "McAllen" and "McAllen High" are one team. */
+export const sameTeam = (a: string, b: string) => {
+  const n = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").replace(/[^a-z]/g, "");
+  const x = n(a), y = n(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  // "Brownsville Jubilee" and "Jubilee-Brownsville": the same words in another order.
+  const words = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").split(/[^a-z]+/).filter(Boolean).sort().join(" ");
+  if (words(a) && words(a) === words(b)) return true;
+  // "McAllen" matches "McAllen High", but a short code like "MCA" (Macedonia) must not match "McAllen".
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  return short.length >= 5 && long.startsWith(short);
+};
+
+/** The game in a history file that is this one, with its sides the way the app has them. The same day first. */
+export function historyGameFor(all: TallyHistoryGame[], game: { game_date: string; opponent: string; kind?: string; other_team?: string | null }): TallyHistoryGame | null {
+  const scouting = game.kind === "scouting";
+  const fits = all.filter((g) => g.scouting === scouting).flatMap((g) => (scouting ? [g, flipTallyGame(g)] : [g]))
+    .filter((g) => sameTeam(g.opponent, game.opponent) && (!scouting || !game.other_team || sameTeam(g.ourTeam, game.other_team)));
+  return fits.find((g) => g.date === game.game_date) ?? (fits.length === 1 ? fits[0] : null);
+}

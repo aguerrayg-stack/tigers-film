@@ -8,7 +8,7 @@ import { seasonFor } from "@/lib/season";
 import { FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCsv, sideTotals, toStatRows, type ParsedRow, type StatField, type TallyReport } from "@/lib/tally";
 import { dateFromFileName, gameFromMeta, saveBoxScore, saveHudlZones } from "@/lib/importTally";
 import { docFromHudlZones, isHudlZonesJson, readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
-import { flipTallyGame, isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
+import { flipTallyGame, isTallyHistory, parseTallyHistory, sameTeam, type TallyHistoryGame } from "@/lib/tallyHistory";
 import { finalScore, isHudlMoments, parseHudlMoments, saveHudlMoments, type HudlMoments } from "@/lib/hudlMoments";
 import { saveHudlShots, saveTallyPlays, saveTallyShots } from "@/lib/importShots";
 
@@ -35,19 +35,6 @@ const rowsOf = (i: Pick<Item, "rawRows" | "map" | "sideCol" | "teams">) => toSta
 });
 // Columns a box score needs to be useful; the coach is asked to check the match when any is missing.
 const KEY_FIELDS: StatField[] = ["name", "pts", "fgm", "fg3m", "ftm"];
-
-const sameTeam = (a: string, b: string) => {
-  const n = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").replace(/[^a-z]/g, "");
-  const x = n(a), y = n(b);
-  if (!x || !y) return false;
-  if (x === y) return true;
-  // "Brownsville Jubilee" and "Jubilee-Brownsville": the same words in another order.
-  const words = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").split(/[^a-z]+/).filter(Boolean).sort().join(" ");
-  if (words(a) && words(a) === words(b)) return true;
-  // "McAllen" matches "McAllen High", but a short code like "MCA" (Macedonia) must not match "McAllen".
-  const [short, long] = x.length < y.length ? [x, y] : [y, x];
-  return short.length >= 5 && long.startsWith(short);
-};
 
 /** Albert's file names: "La Feria 2026-11-21 - Hudl Mercedes athletes.csv" -> opponent and date. */
 function fromFileName(name: string) {

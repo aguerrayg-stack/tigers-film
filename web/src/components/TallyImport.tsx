@@ -9,9 +9,14 @@ import {
 } from "@/lib/tally";
 import type { Game } from "@/lib/types";
 import { saveBoxScore } from "@/lib/importTally";
+import { saveTallyPlays, saveTallyShots } from "@/lib/importShots";
+import { historyGameFor, isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
+import { fmtDate } from "@/lib/season";
 
 type Csv = { kind: "csv"; file: File; headers: string[]; rows: Record<string, string>[]; report: TallyReport | null };
 type Cuts = { kind: "cuts"; file: File; name: string; cuts: CoachCut[] };
+/** The Tiger Tally app's history: shot spots and every play, for one or many games. */
+type History = { kind: "history"; file: File; game: TallyHistoryGame };
 
 const OUR_NAMES = ["mercedes", "tigers"];
 
@@ -20,7 +25,7 @@ export default function TallyImport({ game, imports, isCoach }: {
 }) {
   const router = useRouter();
   const usName = game.kind === "scouting" ? game.other_team || "Other team" : "Tigers";
-  const [loaded, setLoaded] = useState<Csv | Cuts | null>(null);
+  const [loaded, setLoaded] = useState<Csv | Cuts | History | null>(null);
   const [map, setMap] = useState<Partial<Record<StatField, string>>>({});
   const [sideCol, setSideCol] = useState("");
   // Files without a team column (Hudl exports one team per file) say which team they are for.
@@ -33,6 +38,13 @@ export default function TallyImport({ game, imports, isCoach }: {
     const text = await file.text();
     try {
       if (file.name.toLowerCase().endsWith(".json") || text.trimStart().startsWith("{") || text.trimStart().startsWith("[")) {
+        const json = JSON.parse(text);
+        if (isTallyHistory(json)) {
+          const all = parseTallyHistory(json, OUR_NAMES), hit = historyGameFor(all, game);
+          if (!hit) throw new Error(`none of its ${all.length} game${all.length === 1 ? "" : "s"} is ${usName} vs ${game.opponent} on ${fmtDate(game.game_date)}.`);
+          setLoaded({ kind: "history", file, game: hit });
+          return;
+        }
         const { name, cuts } = parseCoachCuts(text);
         setLoaded({ kind: "cuts", file, name, cuts });
       } else {
@@ -95,11 +107,18 @@ export default function TallyImport({ game, imports, isCoach }: {
     return `Added ${c.cuts.length} coach cuts and a playlist "${c.name}".`;
   }
 
+  async function saveHistory(h: History) {
+    const supabase = createClient();
+    const shots = await saveTallyShots(supabase, game.id, h.game.shots);
+    const plays = await saveTallyPlays(supabase, game.id, h.game.plays);
+    return `Imported ${shots} shot spots and ${plays} plays.`;
+  }
+
   async function save() {
     if (!loaded) return;
     setBusy(true); setMsg(null);
     try {
-      setMsg(loaded.kind === "csv" ? await saveCsv(loaded) : await saveCuts(loaded));
+      setMsg(loaded.kind === "csv" ? await saveCsv(loaded) : loaded.kind === "history" ? await saveHistory(loaded) : await saveCuts(loaded));
       setLoaded(null);
       router.refresh();
     } catch (e) {
@@ -112,7 +131,7 @@ export default function TallyImport({ game, imports, isCoach }: {
   return (
     <section className="card space-y-3">
       <h2 className="text-lg font-semibold">Tiger Tally</h2>
-      <p className="muted">The Tally is the source of truth for stats. Import its CSV box score, or a coach cuts JSON from the old film room.</p>
+      <p className="muted">The Tally is the source of truth for stats. Import its CSV box score, its game history file (shot spots and every play), or a coach cuts JSON from the old film room.</p>
       {imports.length > 0 && (
         <ul className="text-sm text-white/70">
           {imports.slice(0, 3).map((i) => (
@@ -185,6 +204,16 @@ export default function TallyImport({ game, imports, isCoach }: {
             )}
           </p>
           <button className="btn" disabled={busy || !preview.length} onClick={save}>Import {preview.length} lines</button>
+        </div>
+      )}
+
+      {loaded?.kind === "history" && (
+        <div className="space-y-2">
+          <p className="text-sm">
+            {loaded.game.ourTeam} vs {loaded.game.opponent}, {fmtDate(loaded.game.date)}: {loaded.game.shots.length} shot spots and {loaded.game.plays.length} plays.
+          </p>
+          <p className="text-xs text-white/60">Replaces shot spots and plays you imported for this game before.</p>
+          <button className="btn" disabled={busy} onClick={save}>Import this game</button>
         </div>
       )}
 
