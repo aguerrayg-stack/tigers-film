@@ -620,9 +620,10 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         ok = coreml_ok(film, float(job["check_coreml"]))
         Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
         return
-    from .shooters import read_shot  # it uses this module too
+    from .rebounders import read_rebound  # these use this module too
+    from .shooters import read_shot
     models = Models(coreml=bool(job.get("coreml")))
-    left = any(not Path(b["out"]).exists() for b in job["baskets"])
+    left = any(not Path(b["out"]).exists() and not b.get("rebound") for b in job["baskets"])
     hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left else []
     log(f"learned {len(hoops)} looks at the hoops from {len(job.get('makes') or job['baskets'])} baskets")
     for b in job["baskets"]:
@@ -630,11 +631,16 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         if out.exists():
             continue
         t0 = time.time()
-        r = read_shot(models, film, float(b["t"]), hoops) if b.get("miss") else read_basket(models, film, float(b["t"]), b.get("between"), hoops)
+        if b.get("rebound"):
+            r = read_rebound(models, film, float(b["t"]), b.get("rim"))
+        elif b.get("miss"):
+            r = read_shot(models, film, float(b["t"]), hoops)
+        else:
+            r = read_basket(models, film, float(b["t"]), b.get("between"), hoops)
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)
-        log(f"read the {'miss' if b.get('miss') else 'basket'} at {b['t']} in {time.time() - t0:.0f} s")
+        log(f"read the {'rebound' if b.get('rebound') else 'miss' if b.get('miss') else 'basket'} at {b['t']} in {time.time() - t0:.0f} s")
 
 
 if __name__ == "__main__":
