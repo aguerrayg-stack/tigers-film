@@ -9,13 +9,15 @@ import { fmtTime } from "@/lib/season";
 import StatCheck from "@/components/StatCheck";
 import type { HudlMake } from "@/lib/statCheck";
 import { PLAYS, playOf, remaining, scorerByNumber, scorersFrom, suggest, type Scorer } from "@/lib/scorers";
-import type { ClipEvent, EngineJob, Game, OppPlayer, Play, StatLine } from "@/lib/types";
+import { zoneIdOf, type ZoneId } from "@/lib/zones";
+import type { ClipEvent, EngineJob, EventExtra, Game, OppPlayer, Play, StatLine } from "@/lib/types";
 import type { TagRow } from "@/lib/playTags";
 import { useTags } from "@/lib/useTags";
 import { matchScorers, type ScorerMatch } from "@/lib/scorerMatch";
 import type { TallyEventRow } from "@/lib/tallyMatch";
 import { zoneOf } from "@/lib/shots";
 import AssistPicker from "./AssistPicker";
+import ZonePicker, { zoneChange, zoneOfClip } from "./ZonePicker";
 import ClipPlayer from "./ClipPlayer";
 import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
@@ -27,6 +29,9 @@ import { scoreLine } from "@/lib/scoring";
 import { withoutTrim } from "@/lib/trim";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
+
+/** Something tapped on a clip that saves by itself: columns of the event, and facts in its extra. */
+type Change = { cols?: Partial<ClipEvent>; extra: Partial<EventExtra> };
 
 /** The last change, so one press of Undo can take it back. */
 type LastAction =
@@ -58,9 +63,13 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
   /** Open on the whole game's scoring. */ openScoring?: boolean;
 }) {
   const router = useRouter();
-  /** Assists tapped since the page loaded, so they show at once and go along with any other change to the clip. */
-  const [assists, setAssists] = useState<Record<string, Assist | undefined>>({});
-  const allEvents = useMemo(() => saved.map((e) => (e.id in assists ? { ...e, extra: { ...(e.extra ?? {}), assist: assists[e.id] } } : e)), [saved, assists]);
+  /** Assists and zones tapped since the page loaded, so they show at once and go along with any other change to the clip. */
+  const [taps, setTaps] = useState<Record<string, Change>>({});
+  const allEvents = useMemo(() => saved.map((e) => {
+    const t = taps[e.id];
+    return t ? { ...e, ...t.cols, extra: { ...(e.extra ?? {}), ...t.extra } } : e;
+  }), [saved, taps]);
+  const tap = (id: string, c: Change) => setTaps((all) => ({ ...all, [id]: { cols: { ...all[id]?.cols, ...c.cols }, extra: { ...all[id]?.extra, ...c.extra } } }));
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   const [filter, setFilter] = useState<Filter>(() => saved.some((e) => !e.confirmed_at && !e.extra?.rejected) ? "todo" : game.kind === "scouting" ? "opp" : "us");
   const [sel, setSel] = useState<string | null>(null);
@@ -171,8 +180,8 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
 
   async function findMakes() {
     // Finding again replaces every basket that isn't confirmed, and its play types go with it.
-    const lose = events.filter((e) => !e.confirmed_at && (e.extra?.assist || tags.get(e.id)?.some((t) => t.by === "coach"))).length;
-    if (lose && !window.confirm(`You put play types or assists on ${lose} basket${lose === 1 ? "" : "s"} you haven't confirmed. Finding again starts those over. Go ahead?`)) return;
+    const lose = events.filter((e) => !e.confirmed_at && (e.extra?.assist || e.extra?.shot_zone || tags.get(e.id)?.some((t) => t.by === "coach"))).length;
+    if (lose && !window.confirm(`You put play types, assists or zones on ${lose} basket${lose === 1 ? "" : "s"} you haven't confirmed. Finding again starts those over. Go ahead?`)) return;
     setBusy(true); setMsg(null);
     const supabase = createClient();
     await supabase.from("games").update({ film_status: "waiting" }).eq("id", game.id);
@@ -201,7 +210,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
     void _old;
     // Nobody assists a free throw, or their own basket.
     const keep = assist && !play.startsWith("ft") && !(assist !== "none" && assist.jersey === s.jersey);
-    if (assist && !keep) setAssists((a) => ({ ...a, [e.id]: undefined }));
+    if (assist && !keep) tap(e.id, { extra: { assist: undefined } });
     const extra = { ...rest, ...(keep ? { assist } : {}), scorer_key: s.key, scorer_label: s.label, play };
     const what = play === "ft_2of2" ? "2 of 2 FT" : play === "ft_1of2" ? "1 of 2 FT" : play === "ft_1of1" ? "FT"
       : play === "and_one" ? "and-one" : `+${e.points}`;
@@ -217,19 +226,20 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
     router.refresh();
   }
 
-  /** Save who made the pass, on top of whatever else is on the clip by then. */
-  function setAssist(e: ClipEvent, assist: Assist | undefined) {
-    const before = e.extra?.assist;
+  /** Save who made the pass or where the shot was, on top of whatever else is on the clip by then. */
+  function setDetail(e: ClipEvent, c: Change) {
+    const old = <T extends object>(from: T, keys: object) => Object.fromEntries(Object.keys(keys).map((k) => [k, from[k as keyof T]])) as Partial<T>;
+    const before: Change = { ...(c.cols ? { cols: old(e, c.cols) } : {}), extra: old(e.extra ?? {}, c.extra) };
     setSel(e.id); setMsg(null);
-    setAssists((a) => ({ ...a, [e.id]: assist }));
+    tap(e.id, c);
     saving.current = saving.current.then(async () => {
       const supabase = createClient();
       const { data, error: e1 } = await supabase.from("events").select("extra").eq("id", e.id).single();
-      const { error: e2 } = e1 ? { error: e1 } : await supabase.from("events").update({ extra: { ...(data.extra ?? {}), assist } }).eq("id", e.id);
+      const { error: e2 } = e1 ? { error: e1 } : await supabase.from("events").update({ ...c.cols, extra: { ...(data.extra ?? {}), ...c.extra } }).eq("id", e.id);
       if (!e2) return;
-      setAssists((a) => ({ ...a, [e.id]: before }));
-      setMsg(`Couldn't save that assist: ${e2.message}`);
-    }).catch(() => { setAssists((a) => ({ ...a, [e.id]: before })); setMsg("Couldn't save that assist. Check your internet and try again."); });
+      tap(e.id, before);
+      setMsg(`Couldn't save that: ${e2.message}`);
+    }).catch(() => { tap(e.id, before); setMsg("Couldn't save that. Check your internet and try again."); });
   }
 
   /** Re-cut the clip starting 15 s earlier, for when the basket happened before the clip starts. */
@@ -265,7 +275,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
     const { data: added, error: e2 } = error ? { data: null, error } : await supabase.from("events").insert({
       game_id: game.id, type: second === 1 ? "ft_made" : "made_fg", t_start_s: e.t_start_s, t_event_s: e.t_event_s,
       t_end_s: Number(e.t_end_s) + 5, period: e.period, side: e.side, points: second, source: "auto",
-      confidence: e.confidence, clip_status: "pending", extra: { ...withoutTrim(ex), assist: undefined },
+      confidence: e.confidence, clip_status: "pending", extra: { ...withoutTrim(ex), assist: undefined, shot_zone: undefined, shot_spot_by: undefined },
     }).select("id").single();
     if (!e2 && added) {
       setLast({ kind: "split", id: e.id, before: e, newId: added.id });
@@ -487,7 +497,8 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
             <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick} position={`Basket ${at + 1} of ${shown.length}`}
               sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
               tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)}
-              seen={numbersSeen(events, current.side)} tallyAssist={tallyAssists.get(current.id)} onAssist={(a) => setAssist(current, a)} />
+              seen={numbersSeen(events, current.side)} tallyAssist={tallyAssists.get(current.id)} onAssist={(assist) => setDetail(current, { extra: { assist } })}
+              zoneHint={spotZone(matches.get(current.id))} onZone={(z) => setDetail(current, zoneChange(z))} />
             </div>
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
@@ -506,6 +517,8 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
   );
 }
 
+const spotZone = (m: ScorerMatch | undefined) => (m?.spot ? zoneIdOf({ ...m.spot, zone: null }) : null);
+
 /** Everyone named as a scorer or passer on one team's clips. */
 function numbersSeen(events: ClipEvent[], side: ClipEvent["side"]): Scorer[] {
   if (!side) return [];
@@ -516,14 +529,14 @@ function numbersSeen(events: ClipEvent[], side: ClipEvent["side"]): Scorer[] {
   });
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer, position, seen, tallyAssist, onAssist }: {
+function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer, position, seen, tallyAssist, onAssist, zoneHint, onZone }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; scoreAfter: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
   onSplit: (e: ClipEvent, first: number) => void; onPutBack: (e: ClipEvent) => void;
   tally: ScorerMatch | null; tallyScorer: (m: ScorerMatch) => Scorer; /** Where this basket is in the list. */ position: string;
-  /** This team's players named on other clips, for a team with no roster. */ seen: Scorer[]; tallyAssist?: string; onAssist: (a: Assist | undefined) => void;
+  /** This team's players named on other clips, for a team with no roster. */ seen: Scorer[]; tallyAssist?: string; onAssist: (a: Assist | undefined) => void; zoneHint: ZoneId | null; onZone: (z: ZoneId | null) => void;
 }) {
   const { likely: likelyAll, rest: restAll, best } = suggest(e, scorers, left);
   const fromTally = tally?.jersey ? tallyScorer(tally) : null;
@@ -550,6 +563,8 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
   const assist = isCoach && !isFt && e.side && !e.extra?.rejected && (
     <AssistPicker key={e.id} side={e.side} players={mates} value={e.extra?.assist} tally={tallyAssist === scorerNo ? undefined : tallyAssist} onPick={onAssist} />
   );
+  const worth = (e.confirmed_at ? e.extra?.play : play) === "and_one" ? 2 : pts;
+  const zone = isCoach && !isFt && e.side && !e.extra?.rejected && <ZonePicker key={`${e.id} zone`} value={zoneOfClip(e)} points={worth === 2 || worth === 3 ? worth : undefined} suggested={zoneHint} onPick={onZone} />;
   const kindLeft = (s: Scorer) => {
     const r = left.get(s.key);
     if (!r) return "";
@@ -560,10 +575,10 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
     <div className="space-y-2">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <p className="text-[13px] text-white/60">
+          <p className="text-[13px] text-white/60 group-data-[big]:lg:hidden">
             {position} · Q{e.period ?? "?"} · film {fmtTime(e.t_event_s)}{scoreAfter && ` · ${scoreAfter}`}
           </p>
-          <p className="text-xl font-bold tracking-tight">{e.confirmed_at && e.extra?.scorer_label ? e.extra.scorer_label : sideName}, +{e.points}</p>
+          <p className="text-xl font-bold tracking-tight group-data-[big]:lg:text-lg group-data-[big]:lg:leading-snug">{e.confirmed_at && e.extra?.scorer_label ? e.extra.scorer_label : sideName}, +{e.points}</p>
         </div>
         {isCoach && e.confirmed_at && !e.extra?.rejected && (
           <button className="btn-ghost py-1.5" disabled={busy} title="Take back this scorer and pick again" onClick={() => onUndo(e)}>Change</button>
@@ -623,7 +638,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
             )}
             <button className="btn" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen, play)}>Confirm{typed ? ` ${typed.label}` : ""}</button>
           </div>
-          {assist}
+          {zone}{assist}
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {plays.length > 1 && (
               <select className="input w-auto text-xs" value={play} onChange={(ev) => setPlay(ev.target.value as Play)}>
@@ -634,7 +649,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
             <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
           </div>
         </div>
-      ) : assist}
+      ) : <>{zone}{assist}</>}
       {!isCoach && assistText(e) && <p className="text-sm text-white/75">{assistText(e)}</p>}
     </div>
   );
