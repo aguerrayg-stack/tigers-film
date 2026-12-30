@@ -12,9 +12,10 @@ from pathlib import Path
 
 import numpy as np
 
+from .court import Court
 from .picks import READER
 from .scorers import (BALL, FPS, HOOP_EVERY, RIM, Models, _describe, _path_back, _rims, _shrink, _tracks,
-                      film_frames, match_hoop, name_shooter)
+                      film_frames, match_hoop, name_shooter, place)
 
 BEFORE = 6.0  # seconds of film before the shot: a player is often easier to read before he shoots
 AFTER = 0.8
@@ -79,5 +80,6 @@ def who(s: Seen) -> dict:
     return out
 
 
-def read_shot(models: Models, film: Path, t: float, hoops: list[dict] | None = None) -> dict:
-    return {"reader": READER, "t": t, **who(look(models, film, t, hoops))}
+def read_shot(models: Models, film: Path, t: float, hoops: list[dict] | None = None, court: Court | None = None) -> dict:
+    seen = look(models, film, t, hoops)
+    return place(film, seen.start, {"reader": READER, "t": t, **who(seen)}, court)

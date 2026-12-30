@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { scorerKey } from "@/lib/scorers";
 import { fmtTime } from "@/lib/season";
-import { filmZoneShots, zoneCoverage } from "@/lib/filmZones";
+import { filmZoneShots, fromFilmOnly, zoneCoverage } from "@/lib/filmZones";
 import { FINE_LABEL, filmShots, teamZones, zoneOf, zonesOfLine, zonesOfShots, type FilmShot, type LocShot } from "@/lib/shots";
 import type { ClipEvent, Game, StatLine } from "@/lib/types";
 import ShotChart, { SpotBars } from "./ShotChart";
@@ -97,7 +97,7 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
   async function clearSpot(s: FilmShot) {
     setBusy(true);
     const ev = events.find((e) => e.id === s.id);
-    const { error } = await createClient().from("events").update({ shot_x: null, shot_y: null, zone: null, extra: { ...(ev?.extra ?? {}), shot_zone: undefined, shot_spot_by: undefined } }).eq("id", s.id);
+    const { error } = await createClient().from("events").update({ shot_x: null, shot_y: null, zone: null, extra: { ...(ev?.extra ?? {}), shot_zone: undefined, shot_spot_by: "none" } }).eq("id", s.id);
     setBusy(false);
     if (error) setMsg(error.message);
     router.refresh();
@@ -161,6 +161,7 @@ export default function GameShots({ game, stats, events, located = [], hudl = []
               {mine.length < tallyMakes && " Confirm more on the Film tab."}
               </> : <>
               {cover.makesPlaced} of {current.side === "us" ? ourName : game.opponent}&apos;s {cover.makes} made baskets have a zone{cover.misses > 0 && `, and ${cover.missesPlaced} of ${cover.misses} misses`}. Pick zones on the Film tab while you tag.
+              {byFilm && fromFilmOnly(events, current.side) > 0 && ` ${fromFilmOnly(events, current.side)} of them were read from the film, so a few may be off.`}
               {makesOnly && " Shooting percentages show once the misses have zones too."}
               </>}
             </p>

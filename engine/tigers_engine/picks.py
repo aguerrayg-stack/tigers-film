@@ -3,6 +3,8 @@
 Kept apart from the reader so the engine doesn't need the vision libraries loaded to run."""
 from __future__ import annotations
 
+import math
+
 READER = 4  # goes up when the reader changes enough that old reads should be redone
 SURE = 0.7  # how much of the evidence the winning number needs before the app fills it in by itself
 
@@ -33,3 +35,39 @@ def pick_number(read: dict | None, roster: set[str] | None = None) -> tuple[str 
         return None, False
     who = max(share, key=lambda z: share[z])
     return (who, share[who] >= SURE) if share[who] > 0.1 else (None, False)
+
+
+# ---------- zones ----------
+
+ZONES = 1  # goes up when zones are read better, so they get read again
+THREE_R, LANE, FT_LINE, LOW, CORNER = 19.75, 6.0, 13.75, 7.0, 3.0
+OFF_LINE = 4.0  # a two this far behind the line, or a three this far inside it, was somebody else
+
+
+def pick_spot(read: dict | None, number: str | None = None) -> list[float] | None:
+    """Where the shooter stood, in feet from the rim. When we know his number, the player wearing it counts for more."""
+    best, spot = 0.0, None
+    for m in (read or {}).get("maybe") or []:
+        votes = m.get("votes") or {}
+        w = m["chance"] * (0.2 + (votes.get(number, 0.0) / (sum(votes.values()) + 0.35) if number else 0.0))
+        if w > best:
+            best, spot = w, m.get("spot")
+    return spot
+
+
+def zone_of(x: float, y: float, points: int | None = None) -> tuple[str, str] | None:
+    """(zone, kind of zone), named as in the web app (web/src/lib/zones.ts and shots.ts). None when the spot
+    can't be right for what the shot was worth."""
+    out = math.hypot(x, y) if y > 0 else abs(x)
+    if points == 3 and out < THREE_R - OFF_LINE or points == 2 and out > THREE_R + OFF_LINE:
+        return None
+    side = "left" if x < 0 else "right"
+    if points == 3 or points != 2 and out >= THREE_R:
+        if y <= CORNER:
+            return f"corner3_{side}", "corner3"
+        return ("top3", "top3") if abs(math.degrees(math.atan2(x, y))) < 22.5 else (f"wing3_{side}", "wing3")
+    if abs(x) <= LANE:
+        if y > FT_LINE:
+            return "top_key", "midrange"
+        return (f"paint_low_{side}", "paint") if y > LOW else (f"paint_top_{side}", "rim")
+    return (f"wing_mid_{side}" if y > LOW else f"baseline_{side}"), "midrange"

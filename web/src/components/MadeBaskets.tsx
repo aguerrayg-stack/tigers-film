@@ -17,7 +17,7 @@ import { matchScorers, type ScorerMatch } from "@/lib/scorerMatch";
 import type { TallyEventRow } from "@/lib/tallyMatch";
 import { zoneOf } from "@/lib/shots";
 import AssistPicker from "./AssistPicker";
-import ZonePicker, { zoneChange, zoneOfClip } from "./ZonePicker";
+import ZonePicker, { zoneChange, zoneFromFilm, zoneOfClip } from "./ZonePicker";
 import ClipPlayer from "./ClipPlayer";
 import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
@@ -27,6 +27,7 @@ import { tagLabels } from "@/lib/clipTags";
 import { oncePerFoul, withFoul } from "@/lib/fouls";
 import { scoreLine } from "@/lib/scoring";
 import { withoutTrim } from "@/lib/trim";
+import { zoneUnread } from "@/lib/filmZones";
 
 type Filter = "todo" | "us" | "opp" | "all" | "removed";
 
@@ -127,10 +128,10 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
         jersey_read: s.jersey, title: `${s.label} ${PLAY_WORD[m.play](e.points)}`,
         type: m.play.startsWith("ft") ? "ft_made" : "made_fg", confirmed_at: now, confirmed_by: user?.id ?? null,
         extra: { ...(e.extra ?? {}), scorer_key: s.key, scorer_label: s.label, play: m.play, scorer_by: m.by,
-          ...(m.spot ? { shot_spot_by: "tally" } : {}) },
+          ...(m.spot && (e.shot_x == null || e.extra?.shot_spot_by === "film") ? { shot_spot_by: "tally", shot_zone: undefined } : {}) },
       };
       const ev = e as ClipEvent & { shot_x?: number | null };
-      if (m.spot && ev.shot_x == null) Object.assign(upd, { shot_x: m.spot.x, shot_y: m.spot.y, zone: zoneOf(m.spot.x, m.spot.y) });
+      if (m.spot && (ev.shot_x == null || e.extra?.shot_spot_by === "film")) Object.assign(upd, { shot_x: m.spot.x, shot_y: m.spot.y, zone: zoneOf(m.spot.x, m.spot.y) });
       const hidden = Number(e.extra?.board_hidden_s ?? 0);
       if (hidden > 4 && m.basketAt != null && Math.abs(m.basketAt - 10 - e.t_start_s) > 3) {
         Object.assign(upd, { t_start_s: Math.max(0, m.basketAt - 10), t_end_s: m.basketAt + 4, clip_status: "pending", extra: withoutTrim(upd.extra as ClipEvent["extra"]) });
@@ -180,7 +181,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
 
   async function findMakes() {
     // Finding again replaces every basket that isn't confirmed, and its play types go with it.
-    const lose = events.filter((e) => !e.confirmed_at && (e.extra?.assist || e.extra?.shot_zone || tags.get(e.id)?.some((t) => t.by === "coach"))).length;
+    const lose = events.filter((e) => !e.confirmed_at && (e.extra?.assist || e.extra?.shot_spot_by === "zone" || tags.get(e.id)?.some((t) => t.by === "coach"))).length;
     if (lose && !window.confirm(`You put play types, assists or zones on ${lose} basket${lose === 1 ? "" : "s"} you haven't confirmed. Finding again starts those over. Go ahead?`)) return;
     setBusy(true); setMsg(null);
     const supabase = createClient();
@@ -275,7 +276,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
     const { data: added, error: e2 } = error ? { data: null, error } : await supabase.from("events").insert({
       game_id: game.id, type: second === 1 ? "ft_made" : "made_fg", t_start_s: e.t_start_s, t_event_s: e.t_event_s,
       t_end_s: Number(e.t_end_s) + 5, period: e.period, side: e.side, points: second, source: "auto",
-      confidence: e.confidence, clip_status: "pending", extra: { ...withoutTrim(ex), assist: undefined, shot_zone: undefined, shot_spot_by: undefined },
+      confidence: e.confidence, clip_status: "pending", extra: { ...withoutTrim(ex), assist: undefined, shot_zone: undefined, shot_spot_by: undefined, film_zones: undefined },
     }).select("id").single();
     if (!e2 && added) {
       setLast({ kind: "split", id: e.id, before: e, newId: added.id });
@@ -384,8 +385,8 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
       )}
       {reading && !running && (
         <p className="text-sm text-sky-300">
-          {readJob?.status === "queued" ? "Waiting for your Mac to start reading jerseys."
-            : `Your Mac is reading jerseys in the film… ${Math.round((readJob?.progress ?? 0) * 100)}%. This can take an hour or more. Keep it plugged in with the lid open; you can keep working here.`}
+          {readJob?.status === "queued" ? "Waiting for your Mac to start reading the film."
+            : `Your Mac is reading jerseys and zones in the film… ${Math.round((readJob?.progress ?? 0) * 100)}%. This can take an hour or more. Keep it plugged in with the lid open; you can keep working here.`}
         </p>
       )}
     </>
@@ -413,10 +414,10 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
             <button className={events.length ? "btn-ghost" : "btn"} disabled={busy || running || game.film_source !== "mac"} onClick={findMakes}>
               {events.length ? "Find again" : "Find made baskets"}
             </button>
-            {events.some((e) => !e.confirmed_at) && game.film_source === "mac" && (
+            {events.some((e) => !e.confirmed_at || zoneUnread(e)) && game.film_source === "mac" && (
               <button className="btn-ghost" disabled={busy || running || reading} onClick={readScorers}
-                title="Your Mac finds each shooter and reads their jersey number. It can take an hour or more.">
-                Read scorers from film
+                title="Your Mac finds each shooter, reads their jersey number and sees which zone they shot from. It can take an hour or more.">
+                {events.some((e) => !e.confirmed_at) ? "Read scorers and zones from film" : "Read zones from film"}
               </button>
             )}
             {(plays.length > 0 || events.some((e) => e.extra?.board_jersey || e.extra?.film_jersey)) && (
@@ -427,7 +428,7 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
           </div>
         )}
         {jobNote}
-        {readJob && !reading && readJob.message && events.some((e) => !e.confirmed_at) && (
+        {readJob && !reading && readJob.message && (events.some((e) => !e.confirmed_at) || /zone/.test(readJob.message)) && (
           <p className={`text-xs ${readJob.status === "error" ? "text-amber-300" : "text-white/60"}`}>{readJob.message}</p>
         )}
         {message}
@@ -564,7 +565,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
     <AssistPicker key={e.id} side={e.side} players={mates} value={e.extra?.assist} tally={tallyAssist === scorerNo ? undefined : tallyAssist} onPick={onAssist} />
   );
   const worth = (e.confirmed_at ? e.extra?.play : play) === "and_one" ? 2 : pts;
-  const zone = isCoach && !isFt && e.side && !e.extra?.rejected && <ZonePicker key={`${e.id} zone`} value={zoneOfClip(e)} points={worth === 2 || worth === 3 ? worth : undefined} suggested={zoneHint} onPick={onZone} />;
+  const zone = isCoach && !isFt && e.side && !e.extra?.rejected && <ZonePicker key={`${e.id} zone`} value={zoneOfClip(e)} fromFilm={zoneFromFilm(e)} points={worth === 2 || worth === 3 ? worth : undefined} suggested={zoneHint} onPick={onZone} />;
   const kindLeft = (s: Scorer) => {
     const r = left.get(s.key);
     if (!r) return "";
