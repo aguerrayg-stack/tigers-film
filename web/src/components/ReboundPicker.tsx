@@ -14,7 +14,12 @@ export default function ReboundPicker({ e, scorers, names, tally, busy, onPick }
   const said = e.extra?.rebound, now = reboundOf(e);
   const side = reboundSide(e, now?.kind);
   const differs = !said && tallyDiffers(now, tally);
-  const hint = now && !now.jersey && tally?.kind === now.kind ? tally.jersey : undefined;
+  // Who may have got it, until the coach says: the film's read of the jersey, the Tally's player, or both
+  const open = now && !now.jersey;
+  const film = open && e.extra?.film_rebound === now.kind ? e.extra.film_rebounder : undefined;
+  const told = open && tally?.kind === now.kind ? tally.jersey : undefined;
+  const guess = film && told ? (film === told ? `The film and the Tally say #${film}.` : `The film looks like #${film}, the Tally says #${told}.`)
+    : film ? `The film looks like #${film}.` : told ? `The Tally says #${told}.` : null;
   const kinds: [ReboundKind, string, string][] = [
     ["off", names[e.side], "offensive"], ["def", names[e.side === "us" ? "opp" : "us"], "defensive"], ["none", "None", ""],
   ];
@@ -36,7 +41,7 @@ export default function ReboundPicker({ e, scorers, names, tally, busy, onPick }
       </div>
       {side && now && (
         <JerseyChips title={now.label ? <span className="text-white/80">{now.label} got it</span>
-          : hint ? `Who got it? The Tally says #${hint}.` : `Who got it?${said ? "" : " The team is from the film."}`} side={side} players={scorers} value={now.jersey} hint={hint} hintFrom="from the Tiger Tally" what="Rebound by" busy={busy}
+          : `Who got it? ${guess ?? (said ? "" : "The team is from the film.")}`} side={side} players={scorers} value={now.jersey} hints={[film, told]} hintFrom="a suggestion" what="Rebound by" busy={busy}
           onPick={(p) => onPick(e, p ? { kind: now.kind, jersey: p.jersey!, label: p.label } : { kind: now.kind })} />
       )}
       {differs && tally && (

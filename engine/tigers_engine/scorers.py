@@ -621,9 +621,10 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
         return
     from .gym import Gym
-    from .shooters import read_shot  # it uses this module too
+    from .rebounders import read_rebound  # these use this module too
+    from .shooters import read_shot
     models = Models(coreml=bool(job.get("coreml")))
-    left = any(not Path(b["out"]).exists() for b in job["baskets"])
+    left = any(not Path(b["out"]).exists() and not b.get("rebound") for b in job["baskets"])
     gym = None
     if job.get("gym") and left and Path(job["gym"]).exists():  # what the shot finder learned about this gym
         gym = Gym.load(Path(job["gym"]), lambda t: next(film_frames(film, t, 0.05), None))
@@ -635,11 +636,16 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         if out.exists():
             continue
         t0 = time.time()
-        r = read_shot(models, film, float(b["t"]), gym or hoops) if b.get("miss") else read_basket(models, film, float(b["t"]), b.get("between"), hoops)
+        if b.get("rebound"):
+            r = read_rebound(models, film, float(b["t"]), b.get("rim"))
+        elif b.get("miss"):
+            r = read_shot(models, film, float(b["t"]), gym or hoops)
+        else:
+            r = read_basket(models, film, float(b["t"]), b.get("between"), hoops)
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)
-        log(f"read the {'miss' if b.get('miss') else 'basket'} at {b['t']} in {time.time() - t0:.0f} s")
+        log(f"read the {'rebound' if b.get('rebound') else 'miss' if b.get('miss') else 'basket'} at {b['t']} in {time.time() - t0:.0f} s")
 
 
 if __name__ == "__main__":

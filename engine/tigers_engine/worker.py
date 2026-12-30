@@ -19,7 +19,7 @@ from supabase import Client, create_client
 
 from . import __version__, graphic
 from .config import Config
-from .misses import FINDER, Make, clock_text, find_rebounds, find_shots, read_pieces, sort_shots
+from .misses import FINDER, FPS, Make, clock_text, find_rebounds, find_shots, read_pieces, sort_shots
 from .network import dropped, wait_when_offline
 from .picks import READER, pick_number, white_side
 from .scoreboard import LAYOUTS, Layout, clip_window, confidence, read_film
@@ -427,7 +427,7 @@ class Engine:
         self.cut_clips(job, film=film, progress_from=0.6, progress_to=0.7)
         if game.get("film_message"):  # what the made baskets job said; cutting clears it
             self.db.table("games").update({"film_message": game["film_message"]}).eq("id", game["id"]).execute()
-        shooters = self._read_shooters(job, game, src, makes, work)
+        shooters = self._read_shooters(job, game, src, makes, work, seen.rims)
         shutil.rmtree(work, ignore_errors=True)
 
         fg = sum(s.kind == "fg" for s in misses)
@@ -457,12 +457,12 @@ class Engine:
                 continue
             fresh = self.db.table("events").select("extra").eq("id", e["id"]).execute().data
             if fresh and (fresh[0]["extra"] or {}).get("film_rebound") != s.rebound:
-                extra = {k: v for k, v in (fresh[0]["extra"] or {}).items() if k != "film_rebound"}
+                extra = {k: v for k, v in (fresh[0]["extra"] or {}).items() if k not in ("film_rebound", "film_rebounder", "film_rebounder_reader")}
                 if s.rebound:
                     extra["film_rebound"] = s.rebound
                 self.db.table("events").update({"extra": extra}).eq("id", e["id"]).execute()
 
-    def _read_shooters(self, job: dict, game: dict, src: Path, makes: list[Make], work: Path) -> str:
+    def _read_shooters(self, job: dict, game: dict, src: Path, makes: list[Make], work: Path, rims: dict) -> str:
         """Read who took each missed shot. Always a suggestion for the coach to tap: on the first film it was
         checked on, 28 of its 33 strongest reads were right. The misses are saved by now, so a problem here
         must not fail the job."""
@@ -480,8 +480,8 @@ class Engine:
                 {"t": float(e["t_event_s"]), "miss": True, "out": str(outs[e["id"]])} for e in todo]}
             log.info("Reading the shooter on %d missed shots", len(todo))
             files = list(outs.values())
-            if not self._run_slow("scorers", {**task, "coreml": coreml}, work, job, files, share=0.3, start=0.7) and coreml:
-                self._run_slow("scorers", {**task, "coreml": False}, work, job, files, share=0.3, start=0.7)
+            if not self._run_slow("scorers", {**task, "coreml": coreml}, work, job, files, share=0.2, start=0.7) and coreml:
+                self._run_slow("scorers", {**task, "coreml": False}, work, job, files, share=0.2, start=0.7)
             reads = {i: json.loads(p.read_text()) for i, p in outs.items() if p.exists()}
             white = white_side([(e["side"], reads[e["id"]]) for e in todo if e["id"] in reads],
                                "opp" if game.get("location") == "away" else "us")
@@ -500,10 +500,58 @@ class Engine:
                     extra.update(film_jersey=who, film_sure=False)
                     named += 1
                 self.db.table("events").update({"extra": extra}).eq("id", e["id"]).is_("confirmed_at", "null").execute()
-            return f" Suggested a shooter on {named} of them."
         except Exception as e:  # noqa: BLE001
             log.warning("Couldn't read the shooters: %s", e)
             return " The shooters couldn't be read this time."
+        return f" Suggested a shooter on {named} of them." + self._read_rebounders(job, game, src, work, rims, white, coreml, rosters)
+
+    def _read_rebounders(self, job: dict, game: dict, src: Path, work: Path, rims: dict, white: str, coreml: bool,
+                         rosters: dict[str, set[str]]) -> str:
+        """Read who got each rebound the team in white got. Only a suggestion for the coach to tap. Dark jerseys
+        are left blank: only about half of those were right on the first film it was checked on."""
+        def got_by(e: dict) -> str | None:
+            kind = (e["extra"] or {}).get("film_rebound")
+            return {"off": e["side"], "def": "opp" if e["side"] == "us" else "us"}.get(kind)
+
+        try:
+            rows = (self.db.table("events").select("id, side, t_event_s, extra").eq("game_id", game["id"])
+                    .eq("source", "auto").eq("type", "missed_fg").order("t_event_s").execute().data)
+            todo = [e for e in rows if e["side"] in ("us", "opp") and e["t_event_s"] is not None and got_by(e) == white
+                    and not e["extra"].get("rejected") and not e["extra"].get("rebound")
+                    and e["extra"].get("film_rebounder_reader") != READER]
+            if not todo:
+                return ""
+            outs = {e["id"]: work / f"rebound-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
+
+            def rim(t: float) -> list[float] | None:
+                near = [f for f in range(round(t * FPS) - 20, round(t * FPS) + 21) if f in rims]
+                return [float(v) for v in rims[min(near, key=lambda f: abs(f - t * FPS))]] if near else None
+
+            task = {"film": str(src), "baskets": [{"t": float(e["t_event_s"]), "rebound": True, "rim": rim(float(e["t_event_s"])),
+                                                   "out": str(outs[e["id"]])} for e in todo]}
+            log.info("Reading who got the rebound on %d missed shots", len(todo))
+            files = list(outs.values())
+            if not self._run_slow("scorers", {**task, "coreml": coreml}, work, job, files, share=0.1, start=0.9) and coreml:
+                self._run_slow("scorers", {**task, "coreml": False}, work, job, files, share=0.1, start=0.9)
+            named = 0
+            for e in todo:
+                if not outs[e["id"]].exists():
+                    continue
+                who, _ = pick_number(json.loads(outs[e["id"]].read_text()), rosters.get(white))
+                # The coach may have been working on these meanwhile: take the event as it is now
+                fresh = self.db.table("events").select("extra, side").eq("id", e["id"]).execute().data
+                if not fresh or got_by(fresh[0]) != white:
+                    continue
+                extra = {k: v for k, v in fresh[0]["extra"].items() if k != "film_rebounder"}
+                extra["film_rebounder_reader"] = READER
+                if who:
+                    extra["film_rebounder"] = who
+                    named += 1
+                self.db.table("events").update({"extra": extra}).eq("id", e["id"]).execute()
+            return f" Suggested who got the rebound on {named}, for the team in white."
+        except Exception as e:  # noqa: BLE001 - the misses and shooters are saved by now
+            log.warning("Couldn't read the rebounders: %s", e)
+            return " The rebounders couldn't be read this time."
 
     def _rosters(self, game: dict) -> dict[str, set[str]]:
         """Jersey numbers for each side that has a real list of players: this game's box score, or for the
