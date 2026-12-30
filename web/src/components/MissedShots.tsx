@@ -18,6 +18,7 @@ import type { TallyEventRow } from "@/lib/tallyMatch";
 import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
 import TagBar from "./TagBar";
+import ZonePicker, { zoneChange, zoneOfClip } from "./ZonePicker";
 import Watch, { canWatch } from "./Watch";
 
 type Filter = "us" | "opp" | "all" | "oreb" | "check" | "ft" | "removed";
@@ -236,6 +237,10 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
               ? <button className="btn-ghost" disabled={busy} onClick={() => putBack(current)}>Put back</button>
               : current.side ? <Shooter key={current.id} e={current} side={current.side} scorers={scorers} busy={busy} onPick={setShooter} />
               : <Wrong e={current} busy={busy} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />)}
+            {isCoach && !current.extra?.rejected && !isFt(current) && (
+              <ZonePicker key={`${current.id} zone`} value={zoneOfClip(current)}
+                onPick={(z) => { const c = zoneChange(z); void save(current, { ...c.cols, extra: { ...(current.extra ?? {}), ...c.extra } }, "zone"); }} />
+              )}
             {isCoach && !isFt(current) && !current.extra?.rejected && (
               <ReboundPicker key={`rebound:${current.id}`} e={current} scorers={scorers} names={{ us: ourName, opp: game.opponent }} tally={tallyRebounds.get(current.id)} busy={busy} onPick={setRebound} />
             )}

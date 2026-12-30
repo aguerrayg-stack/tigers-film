@@ -155,7 +155,7 @@ export function filmShots(events: (ClipEvent & { shot_x?: number | null; shot_y?
     if (!e.confirmed_at || e.extra?.rejected) continue;
     const k = kindOf(e);
     if (k !== "fg2" && k !== "fg3") continue;
-    const has = e.shot_x != null && e.shot_y != null;
+    const has = e.shot_x != null && e.shot_y != null && !e.extra?.shot_zone;
     const fine = has ? zoneOf(Number(e.shot_x), Number(e.shot_y)) : (e.zone as FineZone | null) ?? null;
     out.push({
       id: e.id, game_id: e.game_id, points: playOf(e) === "and_one" ? 2 : e.points ?? 0, made: true,
