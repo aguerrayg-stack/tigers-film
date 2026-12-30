@@ -19,10 +19,20 @@ type Item = { id: string; note: string | null; events: ClipEvent & { games: { op
 const KINDS = [["all", "Any shot"], ["three", "Threes"], ["two", "Twos"]] as const;
 const CHIP = "shrink-0 rounded-lg border px-3 py-1.5 text-sm whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 const ON = "border-accent bg-accent font-semibold text-black", OFF = "border-line hover:border-accent/60";
-type GroupBy = "play" | "game" | "player";
+const GROUP_BY = [["game", "Game"], ["play", "Play type"], ["shot", "Shot"], ["quarter", "Quarter"], ["player", "Player"]] as const;
+type GroupBy = (typeof GROUP_BY)[number][0];
 type Kind = (typeof KINDS)[number][0];
+const SHOTS = ["Threes", "Twos", FOULED];
+/** Lists this short are easier to read with every folder open. */
+const SHORT_LIST = 8;
 
-/** Plays clips one after another, with the list beside the film, grouped by play type, game or player. */
+/** The score right after a basket, the scorer's team first. Empty when the film's scoreboard gave none. */
+const scoreAfter = ({ side, extra }: ClipEvent) => {
+  const us = extra?.score_us, opp = extra?.score_opp;
+  return us == null || opp == null ? "" : side === "opp" ? `${opp}-${us}` : `${us}-${opp}`;
+};
+
+/** Plays clips one after another, with the list beside the film, in folders by game, play type, shot, quarter or player. */
 export default function PlaylistPlayer({ items: all, isCoach, filters = false, names = false, tags = {} }: {
   items: Item[]; isCoach: boolean; /** Tag names by event id. */ tags?: Record<string, string[]>; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean; /** A whole team's baskets: put the scorer on each line. */ names?: boolean;
 }) {
@@ -37,8 +47,11 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   /** Clips ticked to watch by themselves, by item id. */
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const { urls } = useClipUrls(items.flatMap((it) => (canWatch(it.events) ? [it.events.clip_path!] : [])));
-  // Play types once most clips have one. A playlist the coach put in order keeps its order.
-  const [by, setBy] = useState<GroupBy>(() => (filters && items.filter((it) => tags[it.events.id]?.length).length * 2 > items.length ? "play" : "game"));
+  // Opens by game, in the order they scored. Sorting any other way is up to the person watching.
+  const [by, setBy] = useState<GroupBy>("game");
+  const groupings = GROUP_BY.filter(([k]) => k !== "player" || names);
+  /** Folders opened or closed by hand. The rest: the one that's playing is open. */
+  const [folders, setFolders] = useState<Record<string, boolean>>({});
   const [watching, setWatching] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null), film = useRef<HTMLDivElement>(null);
@@ -47,12 +60,17 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   // Each filter counts what the others leave.
   const fits = (it: Item, skip?: "kind" | "tag") => (!game || it.events.game_id === game)
     && (skip === "kind" || isKind(it, kind)) && (skip === "tag" || fitsTags(tagsOf(it), picked));
+  const quarter = (it: Item) => (!it.events.period ? "No quarter" : it.events.period > 4 ? "Overtime" : `Quarter ${it.events.period}`);
   const heading = (it: Item) => (by === "play" ? mainGroup(tagsOf(it), picked)
+    : by === "shot" ? (it.events.type === "ft_made" ? FOULED : isKind(it, "three") ? "Threes" : "Twos")
+    : by === "quarter" ? quarter(it)
     : by === "player" ? it.events.extra?.scorer_label ?? `#${it.events.jersey_read}` : `${it.events.games.opponent}, ${fmtDate(it.events.games.game_date)}`);
   const left = items.filter((it) => fits(it));
   // In group order, and in the order they came inside a group: they play in the order they're listed.
   const heads = [...new Set(left.map(heading))];
   if (by === "play") heads.sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b));
+  if (by === "shot") heads.sort((a, b) => SHOTS.indexOf(a) - SHOTS.indexOf(b));
+  if (by === "quarter") heads.sort((a, b) => Number(a === "No quarter") - Number(b === "No quarter") || (a === "Overtime" ? 1 : b === "Overtime" ? -1 : a.localeCompare(b)));
   if (by === "player") heads.sort((a, b) => left.filter((it) => heading(it) === b).length - left.filter((it) => heading(it) === a).length);
   const shown = filters ? heads.flatMap((h) => left.filter((it) => heading(it) === h)) : left;
   const at = Math.min(i, shown.length - 1);
@@ -89,25 +107,42 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
     return (it.events.points === 3 && it.events.extra?.play !== "and_one" ? "Three" : "Two") + (fouled.has(it.events.id) ? ", fouled" : "");
   };
 
-  const picks = items.filter((it) => ticked.has(it.id));
+  // Picked clips play in the order they're listed, then any a filter is hiding.
+  const picks = [...shown, ...items.filter((it) => !shown.includes(it))].filter((it) => ticked.has(it.id));
   const tick = (id: string) => setTicked((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
+  const tickAll = (ids: string[], on: boolean) => setTicked((was) => { const now = new Set(was); for (const id of ids) if (on) now.add(id); else now.delete(id); return now; });
+
+  const foldable = filters && groups.length > 1;
+  const isOpen = (name: string) => !foldable || (folders[name] ?? (shown.length <= SHORT_LIST || (!!cur && heading(cur) === name)));
+  const allOpen = groups.every((g) => isOpen(g.name));
+  // What's in a closed folder: its tags, or the play types when it's not sorted by those.
+  const inside = (list: Item[]) => tagGroups(list.map(tagsOf)).filter((g) => g.name !== DEFENSE && g.name !== FOULED)
+    .flatMap((g): [string, number][] => (by === "play" ? (g.name === heading(list[0]) ? g.tags : []) : [[g.name, g.n]]))
+    .sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t, n]) => `${t} (${n})`).join(", ");
+  // Moving into another folder opens it, and leaves the last one as it was so the list doesn't jump.
+  const go = (n: number) => {
+    const from = cur && heading(cur), to = shown[n] && heading(shown[n]);
+    if (from && to && from !== to) setFolders((was) => ({ ...was, [from]: isOpen(from), [to]: true }));
+    setI(n);
+  };
   // One tap on a play type watches just those. Its tags come from every clip, so a filter never hides part of it.
   const kinds = tagGroups(allTags).filter((g) => g.name !== DEFENSE);
   const chosen = kinds.find((g) => g.tags.length === picked.length && g.tags.every(([t]) => picked.includes(t)));
   const rest = filters ? items.filter((it) => fits(it, "tag")).map(tagsOf) : [];
   const more = [game, kind !== "all", picked.length > 0 && !chosen].filter(Boolean).length;
   // On a phone the list is under the film: bring the film back up.
-  const play = (n: number) => { setI(n); if (window.innerWidth < 1024) film.current?.scrollIntoView({ behavior: "smooth" }); };
-  const pick = (t: string[]) => { setPicked(t); setI(0); };
+  const play = (n: number) => { go(n); if (window.innerWidth < 1024) film.current?.scrollIntoView({ behavior: "smooth" }); };
+  const restart = () => { setFolders({}); setI(0); };
+  const pick = (t: string[]) => { setPicked(t); restart(); };
 
   const watchable = (picks.length ? picks : shown).filter((it) => canWatch(it.events));
   if (watching && watchable.length) {
     return (
-      <Watch start={cur?.events.id} onClose={(id) => { setWatching(false); const n = shown.findIndex((it) => it.events.id === id); if (n >= 0) setI(n); }}
+      <Watch start={cur?.events.id} onClose={(id) => { setWatching(false); const n = shown.findIndex((it) => it.events.id === id); if (n >= 0) go(n); }}
         clips={watchable.map((it) => ({
           event: it.events, tags: tagsOf(it),
           who: it.events.extra?.scorer_label ?? it.events.title ?? "Clip",
-          detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", assistText(it.events), it.note ?? ""].filter(Boolean).join(", "),
+          detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", filters ? scoreAfter(it.events) : "", assistText(it.events), it.note ?? ""].filter(Boolean).join(", "),
           group: filters ? heading(it) : undefined,
         }))} />
     );
@@ -135,18 +170,13 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
         <div className="grid gap-4 rounded-2xl bg-panel p-4 md:grid-cols-[14rem_minmax(0,1fr)]">
           <div className="space-y-2">
             {games.length > 1 && (
-              <select className="input" aria-label="Game" value={game} onChange={(e) => { setGame(e.target.value); setI(0); }}>
+              <select className="input" aria-label="Game" value={game} onChange={(e) => { setGame(e.target.value); restart(); }}>
                 <option value="">All games</option>
                 {games.map(([id, g]) => <option key={id} value={id}>{g.opponent}, {fmtDate(g.game_date)}</option>)}
               </select>
             )}
-            <select className="input" aria-label="Kind of shot" value={kind} onChange={(e) => { setKind(e.target.value as Kind); setI(0); }}>
+            <select className="input" aria-label="Kind of shot" value={kind} onChange={(e) => { setKind(e.target.value as Kind); restart(); }}>
               {KINDS.map(([k, label]) => <option key={k} value={k}>{label} ({items.filter((it) => fits(it, "kind") && isKind(it, k)).length})</option>)}
-            </select>
-            <select className="input" aria-label="Group clips by" value={by} onChange={(e) => { setBy(e.target.value as GroupBy); setI(0); }}>
-              <option value="play">Grouped by play type</option>
-              <option value="game">Grouped by game</option>
-              {names && <option value="player">Grouped by player</option>}
             </select>
             {more > 0 && <button type="button" className="btn-ghost w-full justify-center" onClick={() => { setGame(""); setKind("all"); pick([]); }}>Clear filters</button>}
           </div>
@@ -157,12 +187,12 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
         <div ref={film} className="min-w-0 scroll-mt-16 space-y-3">
           {cur ? (
             <>
-              <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onEnded={() => auto && at < shown.length - 1 && setI(at + 1)} />
+              <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onEnded={() => auto && at < shown.length - 1 && go(at + 1)} />
               <div className="flex flex-wrap items-center gap-2">
-                <button className="btn-ghost" disabled={at === 0} onClick={() => setI(at - 1)}>Back</button>
-                <button className="btn" disabled={at === shown.length - 1} onClick={() => setI(at + 1)}>Next</button>
+                <button className="btn-ghost" disabled={at === 0} onClick={() => go(at - 1)}>Back</button>
+                <button className="btn" disabled={at === shown.length - 1} onClick={() => go(at + 1)}>Next</button>
                 {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" onClick={() => setWatching(true)}>Watch full screen</button>}
-                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
+                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> {filters && scoreAfter(cur.events) && <b className="tabular-nums">{scoreAfter(cur.events)}</b>} <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
                 <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
                 {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
               </div>
@@ -180,13 +210,42 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                 <button type="button" className="btn-ghost py-1.5" onClick={() => setTicked(new Set())}>Clear</button>
                 <button type="button" className="btn py-1.5" disabled={!watchable.length} onClick={() => setWatching(true)}>Watch picked</button>
               </>
+            ) : filters ? (
+              <div role="group" aria-label="Group clips by" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
+                {groupings.map(([k, label]) => (
+                  <button key={k} type="button" aria-pressed={by === k} onClick={() => { setBy(k); restart(); }} className={`seg flex-1 px-2 text-[13px] ${by === k ? "seg-on" : ""}`}>{label}</button>
+                ))}
+              </div>
             ) : <span className="text-white/60">Tap a clip to play it, or tick a few to watch together.</span>}
           </div>
+          {foldable && (
+            <div className="flex items-center justify-between gap-2 px-4 pt-2 text-[13px] text-white/55">
+              <span>{groups.length} folders, {shown.length} clips</span>
+              <button type="button" className="rounded px-1 py-1 hover:text-white focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" onClick={() => setFolders(Object.fromEntries(groups.map((g) => [g.name, !allOpen])))}>{allOpen ? "Close all" : "Open all"}</button>
+            </div>
+          )}
           <div ref={list} className="min-h-0 overflow-y-auto p-2">
             {groups.map((gr) => (
-              <div key={gr.from} className="pb-2">
-                <p className="flex px-2 py-1.5 text-[13px] font-semibold text-white/70"><span className="min-w-0 flex-1 truncate">{gr.name}</span><span className="font-normal text-white/50 tabular-nums">{gr.list.length}</span></p>
-                <ol>
+              <div key={foldable ? gr.name : gr.from} className={foldable ? "border-b border-line/60 last:border-0" : "pb-2"}>
+                {foldable ? (
+                  <div className="flex items-center rounded-lg hover:bg-white/5">
+                    <button type="button" aria-expanded={isOpen(gr.name)} onClick={() => setFolders((was) => ({ ...was, [gr.name]: !isOpen(gr.name) }))}
+                      className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
+                      <svg viewBox="0 0 12 12" aria-hidden="true" className={`h-3 w-3 shrink-0 text-white/50 transition-transform ${isOpen(gr.name) ? "rotate-90" : ""}`}><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      <span className="min-w-0 flex-1">
+                        <span className={`block truncate text-sm font-semibold ${cur && heading(cur) === gr.name ? "text-accent" : ""}`}>{gr.name}</span>
+                        {!isOpen(gr.name) && inside(gr.list) && <span className="block truncate text-xs text-white/50">{inside(gr.list)}</span>}
+                      </span>
+                      <span className="text-sm text-white/60 tabular-nums">{gr.list.length}</span>
+                    </button>
+                    <label className="flex h-12 w-11 shrink-0 cursor-pointer items-center justify-center">
+                      <input type="checkbox" className="h-5 w-5 accent-accent" aria-label={`Pick all of ${gr.name}`} checked={gr.list.every((it) => ticked.has(it.id))}
+                        ref={(el) => { if (el) el.indeterminate = gr.list.some((it) => ticked.has(it.id)) && !gr.list.every((it) => ticked.has(it.id)); }}
+                        onChange={(e) => tickAll(gr.list.map((it) => it.id), e.target.checked)} />
+                    </label>
+                  </div>
+                ) : <p className="flex px-2 py-1.5 text-[13px] font-semibold text-white/70"><span className="min-w-0 flex-1 truncate">{gr.name}</span><span className="font-normal text-white/50 tabular-nums">{gr.list.length}</span></p>}
+                {isOpen(gr.name) && <ol className={foldable ? "pb-2" : ""}>
                   {gr.list.map((it, k) => {
                     const n = gr.from + k, on = n === at;
                     return (
@@ -194,7 +253,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                         <button onClick={() => play(n)} aria-current={on || undefined} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1.5 text-left text-sm">
                           <Thumb event={it.events} url={urls?.get(it.events.clip_path ?? "")} className={`w-24 ${on ? "ring-2 ring-accent" : ""}`} />
                           <span className="min-w-0 flex-1">
-                            <span className={`block truncate font-semibold ${on ? "text-accent" : ""}`}>{title(it)}</span>
+                            <span className={`flex gap-2 font-semibold ${on ? "text-accent" : ""}`}><span className="min-w-0 flex-1 truncate">{title(it)}</span>{filters && scoreAfter(it.events) && <span className="shrink-0 tabular-nums"><span className="sr-only">Score </span>{scoreAfter(it.events)}</span>}</span>
                             {filters && <span className="line-clamp-1 text-[13px] text-white/65">{tagsOf(it).filter((t) => t !== FOULED).join(", ")}</span>}
                             <span className="block truncate text-xs text-white/45">{by !== "game" && games.length > 1 ? `vs ${it.events.games.opponent}, ` : ""}{it.events.period ? `${it.events.period > 4 ? "OT" : `Q${it.events.period}`} ` : ""}{fmtTime(it.events.t_event_s ?? it.events.t_start_s)}{assistText(it.events) && `, ${assistText(it.events)}`}</span>
                           </span>
@@ -205,7 +264,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                       </li>
                     );
                   })}
-                </ol>
+                </ol>}
               </div>
             ))}
           </div>

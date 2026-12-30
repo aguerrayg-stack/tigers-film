@@ -2,7 +2,8 @@
 
 import { useRef, useState } from "react";
 import { COURT, FINE_LABEL, ZONES, ZONE_LABEL, fmtPct, type FilmShot, type LocShot, type MA, type Zone, type ZoneTotals } from "@/lib/shots";
-import { areasOfShots, pps, spotsOf, type Area } from "@/lib/shotAreas";
+import { areasOfShots, pps, spotsOf } from "@/lib/shotAreas";
+import { INSIDE, PAINT, SHORT, W, ZONE_SHAPES, sx, sy } from "@/lib/zones";
 
 /*
  * Half-court shot chart, basket at the top. Each spot shows FG% and made-attempted, and is
@@ -10,11 +11,8 @@ import { areasOfShots, pps, spotsOf, type Area } from "@/lib/shotAreas";
  * the numbers for a dot per attempt.
  */
 
-const W = COURT.halfWidth * 2;                       // 50 ft
 const FULL = COURT.halfCourtY - COURT.baselineY;     // 47 ft
-const SHORT = 33;                                    // enough court for every spot
-const sx = (x: number) => x + COURT.halfWidth;
-const sy = (y: number) => y - COURT.baselineY;
+const FT = sy(COURT.ftLineY);
 
 // Points per shot, dim to bright.
 const BANDS = [
@@ -23,33 +21,19 @@ const BANDS = [
   { max: 1, fill: "#b35c14", ink: "#ffffff", label: "0.8 to 1.0" },
   { max: Infinity, fill: "#ff8a1f", ink: "#070b14", label: "1.0 and up" },
 ];
+/** Points from a zone, as a share of the zone with the most. */
+const HEAT = [
+  { over: 0.66, fill: "#ff8a1f", ink: "#070b14", label: "Most points" },
+  { over: 0.33, fill: "#b35c14", ink: "#ffffff", label: "Some" },
+  { over: 0, fill: "#6b3c1c", ink: "#ffffff", label: "A few" },
+];
 const EMPTY = { fill: "#131c30", ink: "rgba(255,255,255,0.5)" };
 const band = (x: MA | undefined, points: number) => {
   const p = x ? pps(x, points) : null;
   return p == null ? EMPTY : BANDS.find((b) => p < b.max)!;
 };
 
-const R = COURT.threeR, L = COURT.laneHalfWidth, FT = sy(COURT.ftLineY);
-const CORNER_Y = 3;                                  // corner threes run to 3 ft past the rim, as in zoneOf
-const WEDGE = Math.tan((22.5 * Math.PI) / 180);      // the top is 22.5 degrees either side of straight on
-const ARC_AT_LANE = sy(Math.sqrt(R * R - L * L));
-const INSIDE = `M${sx(-R)} 0 L${sx(-R)} ${sy(0)} A${R} ${R} 0 0 0 ${sx(R)} ${sy(0)} L${sx(R)} 0 Z`;
-const PAINT = `M${sx(-L)} 0 V${FT} H${sx(L)} V0 Z`;
-
 type Shape = { key: string; name: string; d: string; points: number; at: [number, number]; small?: boolean };
-/** Painted in this order: each shape covers part of the one before it. */
-const areaShapes = (h: number): (Shape & { key: Area })[] => [
-  { key: "wingL", name: "Left wing 3", d: `M0 0 H${W / 2} V${h} H0 Z`, points: 3, at: [-20, 18.5] },
-  { key: "wingR", name: "Right wing 3", d: `M${W / 2} 0 H${W} V${h} H${W / 2} Z`, points: 3, at: [20, 18.5] },
-  { key: "top", name: "Top 3", d: `M${sx(0)} ${sy(0)} L${sx(-WEDGE * (h - sy(0)))} ${h} H${sx(WEDGE * (h - sy(0)))} Z`, points: 3, at: [0, 23] },
-  { key: "cornerL", name: "Left corner 3", d: `M0 0 H${sx(-R) + 1} V${sy(CORNER_Y)} H0 Z`, points: 3, at: [-22.4, -1.2], small: true },
-  { key: "cornerR", name: "Right corner 3", d: `M${W} 0 H${sx(R) - 1} V${sy(CORNER_Y)} H${W} Z`, points: 3, at: [22.4, -1.2], small: true },
-  { key: "midL", name: "Left midrange", d: INSIDE, points: 2, at: [-12.2, 6] },
-  { key: "midR", name: "Right midrange", d: `M${W / 2} 0 H${sx(R)} V${sy(0)} A${R} ${R} 0 0 1 ${W / 2} ${sy(R)} Z`, points: 2, at: [12.2, 6] },
-  { key: "midC", name: "Free throw line", d: `M${sx(-L)} ${FT} V${ARC_AT_LANE} A${R} ${R} 0 0 0 ${sx(L)} ${ARC_AT_LANE} V${FT} Z`, points: 2, at: [0, 16.2] },
-  { key: "paint", name: "Paint, not at the rim", d: PAINT, points: 2, at: [0, 8.4] },
-  { key: "rim", name: "At the rim", d: `M${sx(-4)} ${sy(0)} a4 4 0 1 0 8 0 a4 4 0 1 0 -8 0 Z`, points: 2, at: [0, -0.4] },
-];
 /** Games with only a box score: the three zones the Tally counts. */
 const zoneShapes = (h: number): (Shape & { key: Zone })[] => [
   { key: "three", name: ZONE_LABEL.three, d: `M0 0 H${W} V${h} H0 Z`, points: 3, at: [0, 23] },
@@ -57,9 +41,10 @@ const zoneShapes = (h: number): (Shape & { key: Zone })[] => [
   { key: "rim", name: ZONE_LABEL.rim, d: PAINT, points: 2, at: [0, 5] },
 ];
 
-export default function ShotChart({ zones, shots = [], attempts = [], zoneShots, unknown2a = 0, title, minShots = 1, onPlace, placing = false, selected, onSelect }: {
+export default function ShotChart({ zones, shots = [], attempts = [], zoneShots, unknown2a = 0, title, minShots = 1, makesOnly = false, onPlace, placing = false, selected, onSelect }: {
   zones: ZoneTotals; shots?: FilmShot[]; unknown2a?: number; title?: string;
   /** Spots with fewer shots than this stay gray, so 1 for 2 doesn't look like a strength. */ minShots?: number;
+  /** The misses aren't known: count makes and points, and color by points, instead of a shooting percentage. */ makesOnly?: boolean;
   /** Every attempt with its spot (made and missed), e.g. from the Tiger Tally app. Drawn as dots. */
   attempts?: LocShot[];
   /** Attempts to count by spot (defaults to attempts); may include Hudl zone counts, which have no real spot. */
@@ -82,7 +67,7 @@ export default function ShotChart({ zones, shots = [], attempts = [], zoneShots,
   const counted = zoneShots ?? attempts;
   const areas = areasOfShots(counted);
   const shapes: { s: Shape; x: MA | undefined }[] = counted.length
-    ? areaShapes(H).map((s) => ({ s, x: areas.get(s.key) }))
+    ? ZONE_SHAPES.map((z) => ({ s: { key: z.id, name: z.name, d: z.d(H), points: z.points, at: z.at, small: z.small }, x: areas.get(z.id) }))
     : zoneShapes(H).map((s) => ({ s, x: zones[s.key] }));
   const total = ZONES.reduce((n, z) => n + zones[z].a, 0) + unknown2a;
   const off = total - (counted.length || total - unknown2a);
@@ -101,8 +86,10 @@ export default function ShotChart({ zones, shots = [], attempts = [], zoneShots,
   const over = shapes.find(({ s }) => s.key === hover?.area);
   const tip = hover?.att ? attTip(hover.att)
     : hover?.shot ? `${hover.shot.label} · ${hover.shot.points}-pointer${hover.shot.period ? ` · Q${hover.shot.period}` : ""}`
+    : over?.x?.a && makesOnly ? `${over.s.name}: ${over.x.m} made, ${over.x.m * over.s.points} points`
     : over?.x?.a ? `${over.s.name}: ${over.x.m}-${over.x.a}, ${pps(over.x, over.s.points)!.toFixed(2)} points per shot` : null;
-  const color = (s: Shape, x: MA | undefined) => (x && x.a >= minShots ? band(x, s.points) : EMPTY);
+  const most = Math.max(1, ...shapes.map(({ s, x }) => (x?.m ?? 0) * s.points));
+  const color = (s: Shape, x: MA | undefined) => (!x || x.a < minShots ? EMPTY : !makesOnly ? band(x, s.points) : HEAT.find((h) => (x.m * s.points) / most > h.over) ?? EMPTY);
   const line = { fill: "none", stroke: "var(--background)", strokeWidth: 0.35, pointerEvents: "none" as const };
 
   return (
@@ -162,9 +149,9 @@ export default function ShotChart({ zones, shots = [], attempts = [], zoneShots,
           {!dots && (
             <g pointerEvents="none" textAnchor="middle" style={{ fontVariantNumeric: "tabular-nums" }}>
               {shapes.filter(({ x }) => x?.a).map(({ s, x }) => (
-                <g key={s.key} fill={x!.a >= minShots ? band(x, s.points).ink : "rgba(255,255,255,0.8)"}>
-                  <text x={sx(s.at[0])} y={sy(s.at[1])} fontSize={s.small ? 2 : 2.6} fontWeight={700}>{fmtPct(x!)}</text>
-                  <text x={sx(s.at[0])} y={sy(s.at[1]) + 1.9} fontSize={1.45}>{x!.m}-{x!.a}</text>
+                <g key={s.key} fill={x!.a >= minShots ? color(s, x).ink : "rgba(255,255,255,0.8)"}>
+                  <text x={sx(s.at[0])} y={sy(s.at[1])} fontSize={s.small ? 2 : 2.6} fontWeight={700}>{makesOnly ? x!.m : fmtPct(x!)}</text>
+                  <text x={sx(s.at[0])} y={sy(s.at[1]) + 1.9} fontSize={1.45}>{makesOnly ? `${x!.m * s.points} pts` : `${x!.m}-${x!.a}`}</text>
                 </g>
               ))}
             </g>
@@ -178,6 +165,11 @@ export default function ShotChart({ zones, shots = [], attempts = [], zoneShots,
             {attempts.length > 0 && <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-accent" />Made</span>}
             {attempts.length > 0 && <span className="inline-flex items-center gap-1.5"><span className="leading-none text-white">×</span>Missed</span>}
             {placed.length > 0 && <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full bg-accent-2" />Made, on film</span>}
+          </>
+        ) : makesOnly ? (
+          <>
+            <span>Made baskets by zone</span>
+            {[...HEAT].reverse().map((h) => <span key={h.label} className="inline-flex items-center gap-1.5"><span className="h-3 w-4 rounded-sm" style={{ background: h.fill }} />{h.label}</span>)}
           </>
         ) : (
           <>
