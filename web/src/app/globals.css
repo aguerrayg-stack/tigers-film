@@ -1,14 +1,14 @@
 @import "tailwindcss";
 
-/* War Room palette: deep night navy, tiger orange, gold highlight. */
+/* War Room palette: black gym floor, tiger orange, like a basketball game's menus. */
 :root {
-  --background: #070b14;
-  --foreground: #e9eef6;
-  --panel: #0e1525;
-  --panel-2: #131c30;
-  --line: #1f2a42;
-  --accent: #ff8a1f;
-  --accent-2: #ffc247;
+  --background: #0b0b0d;
+  --foreground: #f3f3f5;
+  --panel: #17171b;
+  --panel-2: #1f1f25;
+  --line: #303038;
+  --accent: #ff6b1f;
+  --accent-2: #ffb27f;
   --win: #34d399;
   --loss: #f87171;
 }
@@ -23,24 +23,28 @@
   --color-accent-2: var(--accent-2);
   --color-win: var(--win);
   --color-loss: var(--loss);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-barlow);
+  --font-condensed: var(--font-condensed-face);
+  --radius-sm: 2px;
+  --radius-md: 2px;
+  --radius-lg: 3px;
+  --radius-xl: 3px;
+  --radius-2xl: 3px;
   --font-mono: var(--font-geist-mono);
 }
 
 html { color-scheme: dark; }
 
 body {
-  background:
-    radial-gradient(1200px 500px at 15% -10%, rgba(255, 138, 31, 0.10), transparent 60%),
-    radial-gradient(900px 420px at 100% 0%, rgba(37, 125, 224, 0.10), transparent 60%),
-    var(--background);
-  background-attachment: fixed;
+  background: var(--background);
   color: var(--foreground);
 }
 
-::selection { background: rgba(255, 138, 31, 0.35); }
+::selection { background: rgba(255, 107, 31, 0.35); }
 
-h1 { letter-spacing: -0.015em; }
+.display, h1 { font-family: var(--font-display-face), sans-serif; font-weight: 800; font-style: italic; text-transform: uppercase; letter-spacing: -0.005em; line-height: 0.95; }
+h1 { font-size: 2.25rem; }
+h2 { font-family: var(--font-condensed-face), sans-serif; font-size: 1.5rem; font-weight: 700; line-height: 1.1; }
 
 @layer components {
   .card {
@@ -48,12 +52,23 @@ h1 { letter-spacing: -0.015em; }
     background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 40%);
   }
   a.card:hover, .card-link:hover { @apply border-accent/70; }
-  .btn {
-    @apply inline-flex items-center gap-2 rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-black shadow-md shadow-accent/20 transition hover:brightness-110 active:translate-y-px focus-visible:ring-2 focus-visible:ring-accent-2 focus-visible:outline-none disabled:opacity-50;
+/* Buttons lean like a game menu's. The slant is drawn behind them, so the words stay straight. */
+  .btn, .btn-ghost, .btn-top, .slab-tab {
+    @apply relative isolate inline-flex items-center justify-center gap-2 px-3.5 py-2 font-condensed text-lg leading-tight font-bold transition active:translate-y-px focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50;
   }
-  .btn-ghost {
-    @apply inline-flex items-center gap-2 rounded-lg border border-line bg-white/[0.02] px-3 py-2 text-sm transition hover:border-accent/60 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none disabled:opacity-50;
-  }
+  .btn::before, .btn-ghost::before, .btn-top::before, .slab-tab::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(-9deg); transition: background 0.15s; }
+  .btn { @apply text-black; }
+  .btn::before { background: var(--accent); }
+  .btn:hover::before { background: #ff8544; }
+  .btn-ghost::before { background: rgb(255 255 255 / 0.1); }
+  .btn-ghost:hover::before { background: rgb(255 255 255 / 0.18); }
+  .btn-top { @apply px-3 py-1.5 whitespace-nowrap text-black sm:px-4 sm:text-xl; }
+  .btn-top::before { background: #fff; }
+  .btn-top:hover::before { background: #ffd9c4; }
+  .slab-tab { @apply px-2.5 py-1.5 text-base sm:px-3 sm:py-1 whitespace-nowrap text-white/75 hover:text-white; }
+  .slab-tab::before { background: #1f1f25; }
+  .slab-tab-on, .slab-tab-on:hover { @apply text-black; }
+  .slab-tab-on::before { background: var(--accent); }
   .input {
     @apply w-full rounded-lg border border-line bg-background/80 px-3 py-2 text-sm outline-none transition placeholder:text-white/30 focus:border-accent focus:ring-2 focus:ring-accent/25;
   }
@@ -62,12 +77,12 @@ h1 { letter-spacing: -0.015em; }
   .eyebrow { @apply text-[11px] font-semibold tracking-[0.18em] text-accent uppercase; }
   /* Pages are a readable column, unless one asks for the whole window with data-wide. */
   .shell { max-width: 72rem; }
-  body:has([data-wide]) .shell { max-width: 96rem; }
+  body:has([data-wide]:not([style*="display: none"])) .shell { max-width: 96rem; }
   .seg { @apply rounded-lg px-2.5 py-1.5 whitespace-nowrap text-white/60 transition hover:bg-white/5 hover:text-white; }
   .seg-on { @apply bg-white/10 font-semibold text-white hover:bg-white/10; }
   .chip { @apply inline-flex items-center rounded-full border border-line bg-white/5 px-2 py-0.5 text-xs text-white/70; }
-  .nav-link { @apply rounded-md px-2.5 py-1.5 whitespace-nowrap text-white/70 transition hover:bg-white/5 hover:text-white; }
-  .nav-link-active { @apply bg-accent/15 text-accent hover:bg-accent/20 hover:text-accent; }
+  .nav-link { @apply rounded-md px-2 py-1.5 font-condensed text-xl leading-none font-bold whitespace-nowrap text-white/70 transition hover:text-white; }
+  .nav-link-active { @apply text-white; box-shadow: 0 4px 0 var(--accent); }
 }
 
 /* Section headings inside cards get a small tiger-orange marker. */
@@ -91,10 +106,122 @@ h1 { letter-spacing: -0.015em; }
 .card table thead th { color: rgb(255 255 255 / 0.55); font-weight: 600; }
 .card table tbody tr:hover { background: rgb(255 255 255 / 0.025); }
 
+/* Film pages keep the title small, so the film gets the room. */
+body [data-wide] h1 { font-size: 1.75rem; }
+
 /* Outside the layers so it beats the padding utilities. */
-body:has([data-wide]) main.shell { padding-top: 0; }
+body:has([data-wide]:not([style*="display: none"])) main.shell { padding-top: 0; }
 
 html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
 
 /* The big view fills the screen itself; the player's own full screen would hide the tags. */
 [data-big] video::-webkit-media-controls-fullscreen-button { display: none; }
+
+
+/* The scout room fills the window: film behind, players in the middle, teams along the bottom. */
+body:has([data-room]:not([style*="display: none"])) main.shell { max-width: none; padding: 0; display: flex; flex-direction: column; }
+body:has([data-room]:not([style*="display: none"])) .site-head { background: rgb(11 11 13 / 0.9); }
+body:has([data-room]:not([style*="display: none"])) .site-head nav { max-width: none; }
+.room { position: relative; isolation: isolate; flex: 1; display: grid; overflow: hidden; gap: 1.25rem; padding: 0.75rem 1rem 1.25rem; font-family: var(--font-condensed-face), sans-serif; font-weight: 600; font-size: 1.125rem; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.room-back { position: absolute; inset: 0; z-index: -2; background: #0b0b0d; }
+.room-back video { filter: grayscale(1) contrast(1.3) brightness(0.42); }
+.room-back::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, #0b0b0d 22%, rgb(11 11 13 / 0.8) 42%, rgb(11 11 13 / 0.25) 70%, rgb(11 11 13 / 0.6)), linear-gradient(0deg, #0b0b0d 14%, transparent 50%); }
+.room-view .room-back::after { background: rgb(11 11 13 / 0.9); }
+.room-slash { display: none; }
+.room-side h1 { font-size: 3.9rem; line-height: 0.86; }
+.room-side h1.long { font-size: 2.8rem; }
+.room-when { margin-top: 0.4rem; font-size: 1.2rem; color: rgb(255 255 255 / 0.85); }
+.room-menu { display: flex; flex-wrap: wrap; gap: 0.45rem 0.38rem; margin-top: 0.75rem; }
+.room-menu a { position: relative; isolation: isolate; padding: 0.75rem 0.46rem; font-size: 1.02rem; line-height: 1; color: rgb(255 255 255 / 0.8); }
+.room-menu a::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(-10deg); background: rgb(255 255 255 / 0.1); }
+.room-menu a.on { color: #fff; }
+.room-menu a.on::before { background: #d64c08; }
+.room-menu a:hover { color: #fff; }
+.room-menu a:focus-visible, .room-team:focus-visible, .room-slab button:focus-visible, .room-go:focus-visible { outline: 3px solid #fff; outline-offset: -1px; }
+.room-menu small i { display: none; font-style: normal; }
+.room-menu small { margin-left: 0.35rem; font: 600 1.05rem/1 var(--font-condensed-face), sans-serif; text-transform: none; color: var(--accent-2); }
+.room-players { min-width: 0; align-self: end; }
+.room-slabs { display: flex; align-items: flex-end; gap: 0.5rem; overflow-x: auto; padding: 0.25rem 1.6rem 0.75rem; margin-inline: -1rem; scrollbar-width: thin; scrollbar-color: #55555c transparent; }
+.room-slab { flex: 0 0 6.5rem; height: 11.5rem; transform: skewX(-6deg); background: rgb(25 25 29 / 0.94); border-bottom: 5px solid #4a4a50; transition: flex-basis 0.18s, height 0.18s; }
+.room-slab:hover { background: #2a2a30; }
+.room-slab button { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0.8rem 0.4rem 0.6rem 1rem; transform: skewX(6deg); text-align: left; cursor: pointer; }
+.room-num { font-size: 4.4rem; line-height: 0.86; }
+.room-name { margin-top: 0.5rem; font-size: 1.12rem; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
+.room-pts { margin-top: auto; font-size: 2.2rem; }
+.room-pts small, .room-pts small { margin-left: 0.3rem; font: 600 1.05rem/1 var(--font-condensed-face), sans-serif; text-transform: none; color: rgb(255 255 255 / 0.7); }
+.room-slab-on, .room-slab-on:hover { flex-basis: 9.5rem; height: 13.75rem; background: #fff; color: #0b0b0d; border-color: var(--accent); }
+.room-slab-on .room-num { font-size: 6rem; color: var(--accent); }
+.room-slab-on .room-name { font-size: 1.5rem; line-height: 1; }
+.room-slab-on .room-pts { font-size: 2.8rem; }
+.room-slab-on .room-pts small { color: #55555c; }
+.room-info { display: flex; flex-direction: column; background: #d64c08; padding: 1.1rem 1.25rem; }
+.room-info h2 { font: italic 800 2.75rem/0.88 var(--font-display-face), sans-serif; text-transform: uppercase; margin-bottom: 0.75rem; overflow-wrap: anywhere; }
+.room-info dl > div { display: flex; justify-content: space-between; align-items: baseline; padding: 0.4rem 0; border-bottom: 1px solid rgb(255 255 255 / 0.35); font-size: 1.3rem; }
+.room-info dd { font-size: 1.9rem; line-height: 0.95; }
+.room-how { margin: 1rem 0 0.5rem; font-size: 1.3rem; font-weight: 700; }
+.room-go { position: relative; isolation: isolate; display: block; margin: 0.2rem 0.4rem 0.9rem; padding: 0.8rem; text-align: center; font-size: 1.95rem; color: #0b0b0d; }
+.room-go::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(-8deg); background: #fff; transition: background 0.15s; }
+.room-go:hover::before { background: #ffd9c4; }
+.room-none { align-self: center; max-width: 30rem; }
+.room-body { min-width: 0; }
+.room-teams { display: flex; gap: 0.75rem; overflow-x: auto; padding: 0.3rem 0.75rem; margin-inline: -0.5rem; min-width: 0; scrollbar-width: thin; scrollbar-color: #55555c transparent; }
+.room-team { position: relative; flex: 1 0 11.5rem; max-width: 18rem; height: 6rem; overflow: hidden; transform: skewX(-6deg); background: #1f1f25; }
+.room-team .room-pic { position: absolute; inset: 0 -0.8rem; width: auto; height: 100%; aspect-ratio: auto; border-radius: 0; transform: skewX(6deg); filter: grayscale(1) brightness(0.5); }
+.room-team:hover .room-pic, .room-team-on .room-pic { filter: brightness(0.65); }
+.room-team-on::after { content: ""; position: absolute; inset: 0; border: 4px solid var(--accent); }
+.room-label { position: absolute; left: 1.1rem; right: 0.5rem; bottom: 0.6rem; transform: skewX(6deg); line-height: 1.15; text-shadow: 0 1px 6px #000; }
+.room-label b { display: block; font-size: 1.6rem; line-height: 0.95; }
+
+@media (min-width: 64rem) {
+  .room { min-height: calc(100dvh - 4.1rem); padding: 0.75rem 2.75rem 0.9rem; column-gap: 1.75rem; row-gap: 0.6rem; grid-template-columns: 17.5rem minmax(0, 1fr) 16.5rem; grid-template-rows: 1fr auto; align-content: stretch; }
+  .room-view { grid-template-columns: 17.5rem minmax(0, 1fr); overflow: visible; }
+  .room-slash { display: block; position: absolute; z-index: -1; right: -6rem; top: -1rem; bottom: -1rem; width: 31rem; background: #d64c08; opacity: 0.93; transform: skewX(-12deg); }
+  .room-side h1 { font-size: 5.75rem; }
+  .room-side h1.long { font-size: 3.7rem; }
+  .room-select .room-side { position: relative; z-index: 1; }
+  .room-menu small { margin-left: 0.6rem; }
+  .room-menu small i { display: inline; }
+  .room-side .seg { padding-block: 0.25rem; }
+  .room-menu { flex-direction: column; gap: 0; margin-top: 0.6rem; }
+  .room-menu a { padding: 0.24rem 0; font-size: 1.65rem; color: rgb(255 255 255 / 0.72); }
+  .room-menu a::before { background: none; }
+  .room-menu a.on { font-size: 2.5rem; padding: 0.4rem 0; margin-block: 0.15rem; }
+  .room-menu a.on::before { background: var(--accent); inset: 0 1.5rem 0 -4rem; }
+  .room-slabs { margin-right: -2.5rem; padding-right: 3.5rem; mask-image: linear-gradient(90deg, #000 calc(100% - 3rem), transparent); }
+  .room-slab-on .room-pts { font-size: 3.2rem; }
+  .room-slab { flex: 1 0 4.6rem; max-width: 7rem; height: 15rem; }
+  .room-slab button { padding-left: 0.85rem; }
+  .room-slab .room-name { font-size: 1.05rem; }
+  .room-slab-on, .room-slab-on:hover { flex: 0 0 10.5rem; max-width: none; height: 20.5rem; }
+  .room-slab-on .room-name { font-size: 1.6rem; }
+  .room-slab-on .room-num { font-size: 9rem; }
+  .room-info { display: block; background: none; padding: 0.5rem 0 0; }
+  .room-go { margin: 1.1rem 0.4rem 0; padding: 0.85rem; }
+  .room-teams { grid-column: 1 / -1; }
+  .room-body { padding-top: 0.5rem; }
+}
+/* Phones keep the bottom menu clear of the teams. */
+body:has([data-room]:not([style*="display: none"])) footer { border: 0; }
+@media (prefers-reduced-motion: reduce) { .room-slab { transition: none; } }
+
+/* On a phone the clips button comes first, and the team on screen leads the row. */
+@media (max-width: 63.99rem) {
+  .room-info h2 { order: -2; }
+  .room-info .room-go { order: -1; }
+  .room-team-on { order: -1; }
+}
+/* Thumb-sized tabs, and boxes big enough that an iPhone doesn't zoom in when one is tapped. */
+@media (max-width: 47.99rem) {
+  .seg { padding-block: 0.6rem; }
+  input:not([type="checkbox"]), select, textarea { font-size: 16px !important; }
+}
+h1 + .muted { margin-top: 0.35rem; }
+
+/* Top of a players' link: the team's name over its film. */
+.link-head { position: relative; isolation: isolate; overflow: hidden; padding: 1.5rem 1.25rem 1.4rem; background: #17171b; }
+.link-head h1 { font-size: clamp(3.1rem, 13vw, 5.75rem); line-height: 0.86; }
+.link-head .link-film { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.link-film video { filter: grayscale(1) contrast(1.2) brightness(0.55); }
+.link-film::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, rgb(11 11 13 / 0.92) 25%, rgb(11 11 13 / 0.3)); }
+.link-head::after { content: ""; position: absolute; z-index: -1; top: -1rem; bottom: -1rem; right: -3.5rem; width: 6rem; background: #d64c08; transform: skewX(-12deg); }
+@media (min-width: 64rem) { .link-head { padding: 2.25rem 2.5rem 2rem; } .link-head::after { width: 15rem; } }

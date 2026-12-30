@@ -11,6 +11,7 @@ import { filmLinks, loadShared } from "@/lib/sharedScout";
 import type { Game } from "@/lib/types";
 import ClipLinks from "@/components/ClipLinks";
 import GameScoring from "@/components/GameScoring";
+import Thumb from "@/components/Thumb";
 import PlayerCard from "@/components/PlayerCard";
 import PlayTypes from "@/components/PlayTypes";
 import PlaylistPlayer from "@/components/PlaylistPlayer";
@@ -122,19 +123,21 @@ export default async function SharedScout({ params, searchParams }: PageProps<"/
       </div>
     );
   }
+  const still = (await gameStills(supabase, t.baskets, [t.games[0]])).get(t.games[0]);
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+      <div className="link-head">
+        {still && <Thumb event={still.event} url={still.url} className="link-film" />}
         <div>
-          <h1 className="text-2xl font-bold">{t.name}</h1>
-          <p className="muted">{t.games.length} game{t.games.length === 1 ? "" : "s"} on film. Tap a player to watch how they score.</p>
+          <h1>{t.name}</h1>
+          <p className="mt-2 font-condensed text-lg leading-snug font-semibold text-white/85">{t.games.length} game{t.games.length === 1 ? "" : "s"} on film. Tap a player to watch how they score.</p>
         </div>
-        <span className="flex flex-wrap gap-2 sm:ml-auto">
+        <span className="mt-5 flex flex-wrap gap-x-3 gap-y-2.5">
           {links.report && <Link href={links.report} className="btn-ghost">Scouting report</Link>}
           <Link href={links.stats} className="btn-ghost">Stats</Link>
           {links.scoring && <Link href={links.scoring} className="btn-ghost">Scoring progression</Link>}
           {links.other && <Link href={links.other.href} className="btn-ghost">{links.other.label} baskets</Link>}
-          <Link href={links.all} className="btn">Watch the whole team</Link>
+          <Link href={links.all} className="btn order-first">Watch the whole team</Link>
         </span>
       </div>
       <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">

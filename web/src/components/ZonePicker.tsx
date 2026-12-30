@@ -81,7 +81,7 @@ export default function ZonePicker({ value, fromFilm = false, points, suggested,
                 <path key={z.id} d={z.d(SHORT)} role="button" aria-label={z.name} aria-pressed={on} aria-disabled={off || undefined} tabIndex={off ? -1 : 0}
                   onMouseEnter={() => setOver(off ? null : z.id)} onClick={() => { if (!off) pick(z.id); }}
                   onKeyDown={(e) => { if (!off && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); pick(z.id); } }}
-                  fill={on ? "#ff8a1f" : off ? "#0a101d" : over === z.id ? "#7a4417" : hint ? "#4d2f17" : "#1c2842"}
+                  fill={on ? "#ff6b1f" : off ? "#0f0f12" : over === z.id ? "#7a4417" : hint ? "#4d2f17" : "#2a2a31"}
                   stroke="var(--background)" strokeWidth={0.35} className={off ? "" : "cursor-pointer outline-none focus-visible:brightness-150"} />
               );
             })}

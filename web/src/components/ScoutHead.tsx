@@ -10,7 +10,7 @@ export default function ScoutHead({ team, at, links, back, children }: {
   const seg = (on: boolean) => ({ className: `seg shrink-0 py-1 ${on ? "seg-on" : ""}`, "aria-current": on ? ("page" as const) : undefined });
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <Link href={back.href} aria-label={back.label} className="text-2xl leading-none text-white/50 hover:text-accent">‹</Link>
+      <Link href={back.href} aria-label={back.label} className="-my-2 -ml-2 px-2 py-2 text-2xl leading-none text-white/50 hover:text-accent">‹</Link>
       <h1 className="text-2xl font-bold">{team.name} {p && <span className="text-accent">#{p.jersey}{p.name && ` ${p.name}`}</span>}</h1>
       {children}
       <nav aria-label="Report and players" className="flex max-w-full overflow-x-auto rounded-lg bg-panel p-0.5 text-sm sm:ml-auto">
