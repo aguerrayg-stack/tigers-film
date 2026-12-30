@@ -25,7 +25,7 @@ export default function PlayerCard({ p, href, ppg, note, assists }: {
             <span key={label} title={`${n} ${name}`} className={`rounded-lg py-1 ${label === "PTS" ? "bg-accent/20" : "bg-white/[0.05]"}`}><b className={`display block text-2xl leading-tight ${n ? "" : "text-white/35"}`}>{n}</b><span className="block text-[11px] text-white/55">{label}</span></span>
           ))}
         </span>
-        <span className="mt-2 block truncate text-[13px] text-white/80">{note || <span className="text-white/40">No play types yet</span>}</span>
+        <span className="mt-2 line-clamp-2 text-[13px] text-white/80">{note || <span className="text-white/40">No play types yet</span>}</span>
       </span>
     </Link>
   );

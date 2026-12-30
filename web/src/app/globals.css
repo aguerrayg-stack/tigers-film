@@ -128,37 +128,38 @@ body:has([data-room]:not([style*="display: none"])) .site-head nav { max-width: 
 .room-back::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, #0b0b0d 22%, rgb(11 11 13 / 0.8) 42%, rgb(11 11 13 / 0.25) 70%, rgb(11 11 13 / 0.6)), linear-gradient(0deg, #0b0b0d 14%, transparent 50%); }
 .room-view .room-back::after { background: rgb(11 11 13 / 0.9); }
 .room-slash { display: none; }
-.room-side h1 { font-size: 4.5rem; line-height: 0.86; }
+.room-side h1 { font-size: 3.9rem; line-height: 0.86; }
 .room-side h1.long { font-size: 2.8rem; }
 .room-when { margin-top: 0.4rem; font-size: 1.2rem; color: rgb(255 255 255 / 0.85); }
-.room-menu { display: flex; flex-wrap: wrap; gap: 0.45rem 0.55rem; margin-top: 0.75rem; }
-.room-menu a { position: relative; isolation: isolate; padding: 0.6rem 0.65rem; font-size: 1.2rem; line-height: 1; color: rgb(255 255 255 / 0.8); }
+.room-menu { display: flex; flex-wrap: wrap; gap: 0.45rem 0.38rem; margin-top: 0.75rem; }
+.room-menu a { position: relative; isolation: isolate; padding: 0.75rem 0.46rem; font-size: 1.02rem; line-height: 1; color: rgb(255 255 255 / 0.8); }
 .room-menu a::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(-10deg); background: rgb(255 255 255 / 0.1); }
 .room-menu a.on { color: #fff; }
 .room-menu a.on::before { background: #d64c08; }
 .room-menu a:hover { color: #fff; }
 .room-menu a:focus-visible, .room-team:focus-visible, .room-slab button:focus-visible, .room-go:focus-visible { outline: 3px solid #fff; outline-offset: -1px; }
-.room-menu small { margin-left: 0.6rem; font: 600 1.05rem/1 var(--font-condensed-face), sans-serif; text-transform: none; color: var(--accent-2); }
+.room-menu small i { display: none; font-style: normal; }
+.room-menu small { margin-left: 0.35rem; font: 600 1.05rem/1 var(--font-condensed-face), sans-serif; text-transform: none; color: var(--accent-2); }
 .room-players { min-width: 0; align-self: end; }
 .room-slabs { display: flex; align-items: flex-end; gap: 0.5rem; overflow-x: auto; padding: 0.25rem 1.6rem 0.75rem; margin-inline: -1rem; scrollbar-width: thin; scrollbar-color: #55555c transparent; }
-.room-slab { flex: 0 0 6.5rem; height: 13rem; transform: skewX(-6deg); background: rgb(25 25 29 / 0.94); border-bottom: 5px solid #4a4a50; transition: flex-basis 0.18s, height 0.18s; }
+.room-slab { flex: 0 0 6.5rem; height: 11.5rem; transform: skewX(-6deg); background: rgb(25 25 29 / 0.94); border-bottom: 5px solid #4a4a50; transition: flex-basis 0.18s, height 0.18s; }
 .room-slab:hover { background: #2a2a30; }
 .room-slab button { display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0.8rem 0.4rem 0.6rem 1rem; transform: skewX(6deg); text-align: left; cursor: pointer; }
 .room-num { font-size: 4.4rem; line-height: 0.86; }
 .room-name { margin-top: 0.5rem; font-size: 1.12rem; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
 .room-pts { margin-top: auto; font-size: 2.2rem; }
 .room-pts small, .room-pts small { margin-left: 0.3rem; font: 600 1.05rem/1 var(--font-condensed-face), sans-serif; text-transform: none; color: rgb(255 255 255 / 0.7); }
-.room-slab-on, .room-slab-on:hover { flex-basis: 10rem; height: 16rem; background: #fff; color: #0b0b0d; border-color: var(--accent); }
-.room-slab-on .room-num { font-size: 7.5rem; color: var(--accent); }
+.room-slab-on, .room-slab-on:hover { flex-basis: 9.5rem; height: 13.75rem; background: #fff; color: #0b0b0d; border-color: var(--accent); }
+.room-slab-on .room-num { font-size: 6rem; color: var(--accent); }
 .room-slab-on .room-name { font-size: 1.5rem; line-height: 1; }
-.room-slab-on .room-pts { font-size: 3.2rem; }
+.room-slab-on .room-pts { font-size: 2.8rem; }
 .room-slab-on .room-pts small { color: #55555c; }
-.room-info { background: #d64c08; padding: 1.25rem; }
+.room-info { display: flex; flex-direction: column; background: #d64c08; padding: 1.1rem 1.25rem; }
 .room-info h2 { font: italic 800 2.75rem/0.88 var(--font-display-face), sans-serif; text-transform: uppercase; margin-bottom: 0.75rem; overflow-wrap: anywhere; }
 .room-info dl > div { display: flex; justify-content: space-between; align-items: baseline; padding: 0.4rem 0; border-bottom: 1px solid rgb(255 255 255 / 0.35); font-size: 1.3rem; }
 .room-info dd { font-size: 1.9rem; line-height: 0.95; }
 .room-how { margin: 1rem 0 0.5rem; font-size: 1.3rem; font-weight: 700; }
-.room-go { position: relative; isolation: isolate; display: block; margin: 1.1rem 0.4rem 0; padding: 0.85rem; text-align: center; font-size: 1.95rem; color: #0b0b0d; }
+.room-go { position: relative; isolation: isolate; display: block; margin: 0.2rem 0.4rem 0.9rem; padding: 0.8rem; text-align: center; font-size: 1.95rem; color: #0b0b0d; }
 .room-go::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(-8deg); background: #fff; transition: background 0.15s; }
 .room-go:hover::before { background: #ffd9c4; }
 .room-none { align-self: center; max-width: 30rem; }
@@ -178,22 +179,49 @@ body:has([data-room]:not([style*="display: none"])) .site-head nav { max-width: 
   .room-side h1 { font-size: 5.75rem; }
   .room-side h1.long { font-size: 3.7rem; }
   .room-select .room-side { position: relative; z-index: 1; }
+  .room-menu small { margin-left: 0.6rem; }
+  .room-menu small i { display: inline; }
+  .room-side .seg { padding-block: 0.25rem; }
   .room-menu { flex-direction: column; gap: 0; margin-top: 0.6rem; }
   .room-menu a { padding: 0.24rem 0; font-size: 1.65rem; color: rgb(255 255 255 / 0.72); }
   .room-menu a::before { background: none; }
   .room-menu a.on { font-size: 2.5rem; padding: 0.4rem 0; margin-block: 0.15rem; }
   .room-menu a.on::before { background: var(--accent); inset: 0 1.5rem 0 -4rem; }
   .room-slabs { margin-right: -2.5rem; padding-right: 3.5rem; mask-image: linear-gradient(90deg, #000 calc(100% - 3rem), transparent); }
+  .room-slab-on .room-pts { font-size: 3.2rem; }
   .room-slab { flex: 1 0 4.6rem; max-width: 7rem; height: 15rem; }
   .room-slab button { padding-left: 0.85rem; }
   .room-slab .room-name { font-size: 1.05rem; }
   .room-slab-on, .room-slab-on:hover { flex: 0 0 10.5rem; max-width: none; height: 20.5rem; }
   .room-slab-on .room-name { font-size: 1.6rem; }
   .room-slab-on .room-num { font-size: 9rem; }
-  .room-info { background: none; padding: 0.5rem 0 0; }
+  .room-info { display: block; background: none; padding: 0.5rem 0 0; }
+  .room-go { margin: 1.1rem 0.4rem 0; padding: 0.85rem; }
   .room-teams { grid-column: 1 / -1; }
   .room-body { padding-top: 0.5rem; }
 }
 /* Phones keep the bottom menu clear of the teams. */
 body:has([data-room]:not([style*="display: none"])) footer { border: 0; }
 @media (prefers-reduced-motion: reduce) { .room-slab { transition: none; } }
+
+/* On a phone the clips button comes first, and the team on screen leads the row. */
+@media (max-width: 63.99rem) {
+  .room-info h2 { order: -2; }
+  .room-info .room-go { order: -1; }
+  .room-team-on { order: -1; }
+}
+/* Thumb-sized tabs, and boxes big enough that an iPhone doesn't zoom in when one is tapped. */
+@media (max-width: 47.99rem) {
+  .seg { padding-block: 0.6rem; }
+  input:not([type="checkbox"]), select, textarea { font-size: 16px !important; }
+}
+h1 + .muted { margin-top: 0.35rem; }
+
+/* Top of a players' link: the team's name over its film. */
+.link-head { position: relative; isolation: isolate; overflow: hidden; padding: 1.5rem 1.25rem 1.4rem; background: #17171b; }
+.link-head h1 { font-size: clamp(3.1rem, 13vw, 5.75rem); line-height: 0.86; }
+.link-head .link-film { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; }
+.link-film video { filter: grayscale(1) contrast(1.2) brightness(0.55); }
+.link-film::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, rgb(11 11 13 / 0.92) 25%, rgb(11 11 13 / 0.3)); }
+.link-head::after { content: ""; position: absolute; z-index: -1; top: -1rem; bottom: -1rem; right: -3.5rem; width: 6rem; background: #d64c08; transform: skewX(-12deg); }
+@media (min-width: 64rem) { .link-head { padding: 2.25rem 2.5rem 2rem; } .link-head::after { width: 15rem; } }

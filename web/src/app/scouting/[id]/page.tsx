@@ -53,7 +53,7 @@ export default async function ScoutRoom({ params, searchParams }: PageProps<"/sc
       habits: habits(p.baskets.map((e) => e.id), tags).split(", ").filter(Boolean), href: scoutHref(show!.name, p.jersey, only) };
   }).sort((a, b) => b.points - a.points);
   const still = stills.get(id), hasPlayers = players.length > 0;
-  const seg = (on: boolean) => ({ className: `seg shrink-0 !py-1 ${on ? "seg-on" : ""}`, "aria-current": on ? ("page" as const) : undefined });
+  const seg = (on: boolean) => ({ className: `seg shrink-0 ${on ? "seg-on" : ""}`, "aria-current": on ? ("page" as const) : undefined });
 
   return (
     <div data-room className={`room ${at === "players" ? "room-select" : "room-view"}`}>
@@ -61,16 +61,16 @@ export default async function ScoutRoom({ params, searchParams }: PageProps<"/sc
       {at === "players" && hasPlayers && <div className="room-slash" aria-hidden="true" />}
       <div className="room-side">
         <h1 className={here.name.length > 8 ? "long" : ""}>{here.name}</h1>
-        <p className="room-when">{here.next ? `${fmtDate(here.next.game_date)}, ${here.next.location === "away" ? "away" : here.next.location === "neutral" ? "neutral site" : "home"}`
+        <p className="room-when">{here.next ? `${fmtDate(here.next.game_date)}, ${here.next.location === "away" ? "away" : here.next.location === "neutral" ? "neutral site" : "home"}${theirs.length > 1 ? "" : `. Film vs ${against(theirs[0])}`}`
           : all ? `${theirs.length} games on film` : [theirResult(g), `vs ${against(g)}`, fmtDate(g.game_date)].filter(Boolean).join(", ")}</p>
-        {(theirs.length > 1 || here.next) && (
+        {theirs.length > 1 && (
           <nav aria-label="Which film" className="mt-2 -ml-2.5 flex flex-wrap gap-1">
-            {theirs.length > 1 && <Link href={`/scouting/${id}?games=all${view ? `&view=${view}` : ""}`} {...seg(all)}>{howMany} games</Link>}
+            <Link href={`/scouting/${id}?games=all${view ? `&view=${view}` : ""}`} {...seg(all)}>{howMany} games</Link>
             {theirs.map((x) => <Link key={x.id} href={`/scouting/${x.id}${view ? `?view=${view}` : ""}`} {...seg(!all && x.id === id)}>vs {against(x)}</Link>)}
           </nav>
         )}
         <nav aria-label="Scouting tools" className="room-menu">
-          {menu.map((m) => <Link key={m.key} href={m.href} aria-current={m.key === at ? "page" : undefined} className={`display ${m.key === at ? "on" : ""}`}><span>{m.label}</span>{m.note && <small>{m.note}</small>}</Link>)}
+          {menu.map((m) => <Link key={m.key} href={m.href} aria-current={m.key === at ? "page" : undefined} className={`display ${m.key === at ? "on" : ""}`}><span>{m.label}</span>{m.note && <small>{m.note.split(" ")[0]}<i> to check</i></small>}</Link>)}
         </nav>
       </div>
 

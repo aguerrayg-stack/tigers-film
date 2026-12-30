@@ -27,7 +27,7 @@ const HEAT = [
   { over: 0.33, fill: "#b35c14", ink: "#ffffff", label: "Some" },
   { over: 0, fill: "#6b3c1c", ink: "#ffffff", label: "A few" },
 ];
-const EMPTY = { fill: "#131c30", ink: "rgba(255,255,255,0.5)" };
+const EMPTY = { fill: "#1a1a1f", ink: "rgba(255,255,255,0.5)" };
 const band = (x: MA | undefined, points: number) => {
   const p = x ? pps(x, points) : null;
   return p == null ? EMPTY : BANDS.find((b) => p < b.max)!;
