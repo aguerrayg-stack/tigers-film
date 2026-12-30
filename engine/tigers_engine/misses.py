@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 FPS = 30
-FINDER = 1  # goes up when the finder changes enough that old films are worth doing again
+FINDER = 2  # goes up when the finder changes enough that old films are worth doing again
 BALL, RIM = 0, 1
 QUARTER_S = 8 * 60
 
@@ -38,6 +38,7 @@ class Shot:
     side: str | None = None
     made: bool = False
     make: int | None = None  # which made basket it was
+    rebound: str | None = None  # after a miss, "off" or "def" when the film makes it plain
     fouled: bool = False     # free throws followed, so it probably isn't a missed shot on the stat sheet
     clock: float | None = None
     period: int | None = None
@@ -87,7 +88,28 @@ def read_pieces(pieces: list[dict]) -> Film:
             continue
         film.balls[f] = [(((b[0] + b[2]) / 2 - x[n]) / w[n], ((b[1] + b[3]) / 2 - y[n]) / w[n], b[4], (b[2] - b[0]) / w[n])
                          for b in seen[f]]
+    _drop_fixed(film.balls)
     return film
+
+
+def _drop_fixed(balls: dict[int, list]) -> None:
+    """Take out a part of the hoop that looks like a ball, like the bracket behind Hanna's rims: finds
+    at the rim that come back in exactly the same spot all game. A real ball there keeps moving."""
+    def at_rim(b: tuple) -> bool:
+        return abs(b[0]) < 1.2 and -0.9 < b[1] < 0.3
+
+    still = [(f // FPS, b[0], b[1]) for f in balls for b in balls[f] if at_rim(b) and any(
+        abs(b[0] - o[0]) < 0.06 and abs(b[1] - o[1]) < 0.06 for k in range(4, 11) for o in balls.get(f - k, ()))]
+    if not still:
+        return
+    s = np.array(still)
+    spots: list[np.ndarray] = []
+    for u, v in s[:, 1:]:
+        near = s[(np.abs(s[:, 1] - u) < 0.08) & (np.abs(s[:, 2] - v) < 0.08)]
+        if len(set(near[:, 0])) >= 8 and not any(np.abs(p - (u, v)).max() < 0.04 for p in spots):
+            spots.append(np.array((u, v)))
+    for f in balls if spots else ():
+        balls[f] = [b for b in balls[f] if not (at_rim(b) and any(max(abs(b[0] - p[0]), abs(b[1] - p[1])) < 0.1 for p in spots))]
 
 
 # ---------- shots ----------
@@ -397,6 +419,42 @@ def sort_shots(shots: list[Shot], clock: list, makes: list[Make]) -> tuple[list[
         after = next((run for d in range(6, 13, 2) if (run := clock_running(clock, times, s.t + d)) is not None), None)
         s.fouled = bool(line) and after is False
     return game, ends is not None
+
+
+# ---------- rebounds ----------
+
+LOOK_S = 0.5       # the hoops are looked at this often after a miss
+AGAIN_S = 7.0      # another shot at the same hoop this soon: the offense kept the ball
+SHOT_BACK_S = 12.0  # a shot at the other hoop this soon: the defense got it
+RUN_S = 6.5        # the film gets to the other hoop this soon: the defense got it and ran
+WALK_S, LEFT_S = 14.0, 8.5  # or it gets there later, but had left the first hoop by then
+
+
+def find_rebounds(shots: list[Shot], film: Film, missed: list[Shot]) -> None:
+    """Whether the offense or the defense got the ball after each miss, from what happens at the hoops
+    next. `shots` is every shot found, not only the live ones. When neither is plain (the camera stays
+    put after a foul or a ball out of bounds, or the film stops) it stays None."""
+    order = sorted(shots, key=lambda s: s.t)
+    for s in missed:
+        s.rebound = None
+        after = next((o for o in order if o.t - s.t > 1), None)
+        wait = after.t - s.t if after else 99.0
+        there, last_here, row = None, 0.0, 0
+        for k in np.arange(1, 22, LOOK_S):
+            f = int((s.t + k) * FPS)
+            xs = [film.rims[i][0] for i in range(f, f + round(LOOK_S * FPS)) if i in film.rims]
+            hoop = None if len(xs) < 5 else "L" if np.median(xs) < 960 else "R"
+            row = row + 1 if hoop and hoop != s.hoop else 0
+            if row == 2:  # one look can be a stray find
+                there = k - LOOK_S
+                break
+            if hoop == s.hoop:
+                last_here = float(k)
+        if after and after.hoop == s.hoop and wait <= AGAIN_S and (there is None or wait < there + 1):
+            s.rebound = "off"
+        elif (there is not None and (there <= RUN_S or (there <= WALK_S and last_here <= LEFT_S))) or (
+                after and after.hoop != s.hoop and wait <= SHOT_BACK_S):
+            s.rebound = "def"
 
 
 def clock_text(c: float | None) -> str | None:

@@ -34,10 +34,14 @@ export type EventExtra = {
   assist?: { jersey: string; label: string } | "none";
   /** Court zone the coach picked for the shot (lib/zones.ts). shot_x and shot_y are then only the middle of that zone, not a real spot. */
   shot_zone?: string; shot_spot_by?: string;
+  /** The part of the clip the coach kept, in film seconds. */
+  trim?: { from?: number; to?: number };
   /** Coach said this clip is not a basket. Kept so it can be put back. */
   rejected?: boolean;
   /** Missed shots: free throws came right after, so there was probably a foul on it. */
   fouled?: boolean;
+  /** Missed shots: which team the film shows getting the rebound, when it is plain, and what the coach said. */
+  film_rebound?: "off" | "def"; rebound?: { kind: "off" | "def" | "none"; jersey?: string; label?: string };
 };
 
 export type EngineJob = { id: string; kind: string; status: string; progress: number; message: string | null; created_at: string };

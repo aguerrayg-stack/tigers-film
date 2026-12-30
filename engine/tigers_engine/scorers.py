@@ -3,7 +3,8 @@
 For one basket the reader looks at the 8 seconds before the scoreboard changed:
 1. find the ball and the rim, and the last moment the ball was over the rim (the make),
 2. follow the ball back from there to the last player who held it,
-3. read the jersey number on every clear view of that player and add up the votes.
+3. read the jersey number on every clear view of that player and add up the votes. In a crowd several
+   players may have held it last, so each keeps a chance and picks.py weighs their numbers together.
 
 It runs as its own process (`python -m tigers_engine.scorers jobs.json`), so a crash in the
 Mac's graphics code can't take the engine down. Each basket's result is saved as it finishes,
@@ -32,6 +33,7 @@ FPS, W, H = 30, 1920, 1080
 # The ball goes in this many seconds before a gym's scoreboard changes: at most, at least
 MAKE_S = (5.5, 0.4)
 POSE_TOP = 216  # nobody on the court is above this line, so the pose model skips it
+STRIPES = 24  # a referee's shirt changes this much from one pixel to the next; jerseys measured under 21
 NUMBERS = ["00", *map(str, range(56))]
 BALL, RIM = 0, 1
 
@@ -155,7 +157,7 @@ def _describe(im: np.ndarray, person: dict, crops: list[np.ndarray]) -> dict | N
     else:
         x0, x1, y0, y1 = b[0] + 0.35 * w, b[0] + 0.65 * w, b[1] + 0.22 * h, b[1] + 0.42 * h
     shirt = im[int(max(0, y0)):int(max(y0 + 4, y1)), int(max(0, x0)):int(max(x0 + 4, x1))]
-    e = {"b": b, "v": 0.0, "s": 0.0, "i": -1, "k": [k[9], k[10]]}
+    e = {"b": b, "v": 0.0, "s": 0.0, "i": -1, "k": [k[9], k[10]], "sh": (k[5][1] + k[6][1]) / 2, "z": 0.0}
     if shirt.size:
         hsv = cv2.cvtColor(shirt, cv2.COLOR_BGR2HSV).reshape(-1, 3)
         e["v"], e["s"] = float(np.median(hsv[:, 2])), float(np.median(hsv[:, 1]))
@@ -163,10 +165,75 @@ def _describe(im: np.ndarray, person: dict, crops: list[np.ndarray]) -> dict | N
     if crop is not None:
         e["i"] = len(crops)
         crops.append(crop)
+        e["z"] = float(np.abs(np.diff(crop[25:75, 28:68].mean(2), axis=1)).mean())
     return e
 
 
 def _tracks(frames: list[tuple[int, list[dict]]]) -> list[dict]:
+    """Everyone on the court but the referees, each followed from frame to frame."""
+    tracks = _join(_follow(frames), [f for f, _ in frames])
+    return [t for t in tracks if np.median([e.get("z", 0.0) for e in t["e"] if e["i"] >= 0] or [0.0]) < STRIPES]
+
+
+def _middle(e: dict) -> np.ndarray:
+    return np.array([(e["b"][0] + e["b"][2]) / 2, (e["b"][1] + e["b"][3]) / 2])
+
+
+def _join(tracks: list[dict], frames: list[int]) -> list[dict]:
+    """Put a player's track back together where it broke in a jump or a crowd."""
+    at: dict[int, dict[int, np.ndarray]] = {}
+    for i, t in enumerate(tracks):
+        for f, e in zip(t["f"], t["e"]):
+            at.setdefault(f, {})[i] = _middle(e)
+    camera, moved, before = {}, np.zeros(2), {}
+    for f in sorted(frames):  # how far the camera has turned: what all players seem to move by together
+        now = at.get(f, {})
+        steps = [now[i] - before[i] for i in now if i in before]
+        if len(steps) >= 3:
+            moved = moved + np.median(steps, axis=0)
+        before = now or before
+        camera[f] = moved
+    white = [np.mean([_is_white(e) for e in t["e"]]) > 0.5 for t in tracks]
+
+    def spot(t: dict, j: int) -> tuple[np.ndarray, float]:
+        return _middle(t["e"][j]) - camera[t["f"][j]], t["e"][j]["b"][3] - t["e"][j]["b"][1]
+
+    links = []
+    for i, a in enumerate(tracks):
+        back = min(len(a["f"]) - 1, 4)
+        end, tall = spot(a, -1)
+        speed = (end - spot(a, -1 - back)[0]) / max(1, a["f"][-1] - a["f"][-1 - back])
+        for j, b in enumerate(tracks):
+            gap = b["f"][0] - a["f"][-1]
+            if not 0 < gap <= 15 or white[i] != white[j]:
+                continue
+            start, tall2 = spot(b, 0)
+            off = min(np.linalg.norm(start - end), np.linalg.norm(start - end - speed * gap)) / max(tall, tall2)
+            grew = max(tall, tall2) / min(tall, tall2)
+            if off < 0.45 + 0.03 * gap and grew < 1.6:
+                links.append((off + 0.02 * gap + 0.3 * (grew - 1), i, j))
+    after: dict[int, int] = {}
+    joined: set[int] = set()
+    for _, i, j in sorted(links):
+        if i not in after and j not in joined:
+            after[i] = j
+            joined.add(j)
+    out = []
+    for i in range(len(tracks)):
+        if i in joined:
+            continue
+        t: dict = {"f": [], "e": []}
+        k: int | None = i
+        while k is not None:
+            t["f"] += tracks[k]["f"]
+            t["e"] += tracks[k]["e"]
+            k = after.get(k)
+        t["w"] = float(np.mean([_is_white(e) for e in t["e"]]))
+        out.append(t)
+    return out
+
+
+def _follow(frames: list[tuple[int, list[dict]]]) -> list[dict]:
     """Join each player's boxes from frame to frame, allowing for the camera panning."""
     def centers(es: list[dict]) -> np.ndarray:
         return np.array([((e["b"][0] + e["b"][2]) / 2, (e["b"][1] + e["b"][3]) / 2) for e in es])
@@ -209,8 +276,8 @@ def _tracks(frames: list[tuple[int, list[dict]]]) -> list[dict]:
 
 # ---------- the shot ----------
 
-def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list] | None:
-    """The last frame from `first` to `last` with the ball over the rim, and the ball's path back from there."""
+def _rims(finds: dict[int, list]) -> Callable[[int], list[float]] | None:
+    """Where the rim is in any frame (middle x, top, width, height), or None when it was hardly seen."""
     rim = {}
     for f, bs in finds.items():
         rims = [b for b in bs if b[5] == RIM and b[4] > 0.3]
@@ -224,7 +291,14 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
 
     def rim_at(f: int) -> list[float]:
         return [float(np.interp(f, rf, known[:, i])) for i in range(4)]
+    return rim_at
 
+
+def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list] | None:
+    """The last frame from `first` to `last` with the ball over the rim, and the ball's path back from there."""
+    rim_at = _rims(finds)
+    if not rim_at:
+        return None
     balls = {f: [b for b in bs if b[5] == BALL and b[4] > 0.1] for f, bs in sorted(finds.items())}
     make = None
     for reach, min_conf in ((0.6, 0.5), (1.0, 0.4)):
@@ -237,9 +311,11 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
                         make = f
         if make is not None:
             break
-    if make is None:
-        return None
+    return None if make is None else (make, _path_back(balls, rim_at, make))
 
+
+def _path_back(balls: dict[int, list], rim_at: Callable[[int], list[float]], make: int, reach: float = 1.7) -> list:
+    """The ball's path back from the hoop, starting in frame `make` within `reach` rims of it."""
     # Ball finds before the make, measured from the rim so camera moves cancel out.
     pts = []
     for f, bs in balls.items():
@@ -247,7 +323,7 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
             x, y, _, _ = rim_at(f)
             pts += [(f, (b[0] + b[2]) / 2 - x, (b[1] + b[3]) / 2 - y, b[4], b) for b in bs if b[4] > 0.25]
     if not pts:
-        return make, []
+        return []
     seen = len({p[0] for p in pts})
     xy = np.array([p[1:3] for p in pts])
     # Something ball-like that never moves (a ball on a rack, a logo) isn't the ball in play.
@@ -255,7 +331,7 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
              for i in range(len(pts))]
     _, _, rw, rh = rim_at(make)
     best, prev = [-9.0] * len(pts), [-1] * len(pts)
-    ends = {i for i, p in enumerate(pts) if p[0] == make and abs(p[1]) < 1.7 * rw and abs(p[2]) < 1.7 * rh}
+    ends = {i for i, p in enumerate(pts) if p[0] == make and abs(p[1]) < reach * rw and abs(p[2]) < reach * rh}
     for i in sorted(range(len(pts)), key=lambda q: -pts[q][0]):
         if i in ends:
             best[i] = pts[i][3]
@@ -276,7 +352,7 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
         while i >= 0:
             path.append((pts[i][0], pts[i][4]))
             i = prev[i]
-    return make, path
+    return path
 
 
 # ---------- hoops the model can't see ----------
@@ -286,6 +362,7 @@ def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list
 HOOP_TOP = 560  # a hoop is never lower in the picture than this
 HOOP_EVERY = 3  # look for a hidden hoop in every third picture
 HOOP_SAME = 0.65  # in Hanna, the same hoop matched at 0.67 or more and other things at 0.45 or less
+HOOP_RED = 0.02  # a real rim measured 0.025 or more in two gyms, a pole and a bare wall 0
 ZOOMS = (0.8, 0.9, 1.0, 1.1, 1.2, 1.35)
 
 
@@ -310,7 +387,7 @@ def match_hoop(top: np.ndarray, hoops: list[dict]) -> list[float] | None:
     for h in hoops:
         for z in ZOOMS:
             look = cv2.resize(h["im"], None, fx=z, fy=z)
-            if look.shape[0] > top.shape[0]:
+            if look.shape[0] > top.shape[0] or look.shape[1] > top.shape[1]:  # at the side of the picture
                 continue
             _, v, _, (px, py) = cv2.minMaxLoc(cv2.matchTemplate(top, look, cv2.TM_CCOEFF_NORMED))
             if v > best:
@@ -329,6 +406,17 @@ def _rim_finds(finder, im: np.ndarray) -> list[list[float]]:
             if b[5] == RIM and b[1] < HOOP_TOP]
 
 
+def _red(im: np.ndarray, rim: list[float]) -> float:
+    """Share of red and orange around the top of a rim. A real one is painted; a pole or a wall isn't."""
+    w = rim[2] - rim[0]
+    x0, x1 = int(max(0, rim[0] - 0.5 * w)), int(rim[2] + 0.5 * w)
+    y0, y1 = int(max(0, rim[1] - 0.25 * w)), int(rim[1] + 0.45 * w)
+    if min(im[y0:y1, x0:x1].shape[:2]) < 2:
+        return 0.0
+    h, s, v = cv2.split(cv2.cvtColor(im[y0:y1, x0:x1], cv2.COLOR_BGR2HSV))
+    return float((((h < 14) | (h > 170)) & (s > 130) & (v > 90)).mean())
+
+
 def learn_hoops(film: Path, times: list[float], most: int = 6, tries: int = 16) -> list[dict]:
     """Looks at the hoops in this film: up to `most` that don't resemble each other."""
     from .shots import Finder  # it uses this module too
@@ -337,7 +425,7 @@ def learn_hoops(film: Path, times: list[float], most: int = 6, tries: int = 16) 
         for s in (5, 3.5, 2):
             im = next(film_frames(film, max(0.0, t - s), 0.05), None)
             if im is not None:
-                stills.append((n, _shrink(im), _rim_finds(finder, im)))
+                stills.append((n, _shrink(im), [b for b in _rim_finds(finder, im) if _red(im, b) >= HOOP_RED]))
 
     def at(rim: list[float] | None, finds: list[list[float]]) -> bool:
         return rim is not None and any(abs(rim[0] + rim[2] - b[0] - b[2]) < 50 and abs(rim[1] - b[1]) < 25 for b in finds)
@@ -355,16 +443,44 @@ def learn_hoops(film: Path, times: list[float], most: int = 6, tries: int = 16) 
         # One faint find proves nothing. A real hoop is where the model has a hunch in several baskets.
         if len({k for k, t, f in stills if f and at(match_hoop(t, [look]), f)}) >= min(3, len(times)):
             kept.append(look)
-    return kept
+    return _one_at_a_time(kept, [(top, finds) for _, top, finds in stills], at)
 
 
-def _shooter(make: int, path: list, tracks: list[dict], white: bool) -> tuple[int, dict] | None:
-    """The last player in that color to hold the ball before the make, and when they let go."""
-    held = []
+def _one_at_a_time(looks: list[dict], stills: list[tuple[np.ndarray, list]], at: Callable) -> list[dict]:
+    """Throw out things that aren't hoops, like a dark poster on a white wall. The two hoops are never in
+    the same picture, so when two looks turn up in different places at once, one is wrong: the one the
+    model has a hunch about less often."""
+    seen = [[match_hoop(top, [look]) for top, _ in stills] for look in looks]
+
+    def trust(i: int) -> float:
+        hits = [at(rim, finds) for rim, (_, finds) in zip(seen[i], stills) if rim]
+        return sum(hits) / max(1, len(hits))
+
+    def clash(i: int, j: int) -> bool:
+        both = [(a, b) for a, b in zip(seen[i], seen[j]) if a and b]
+        apart = sum(abs(a[0] + a[2] - b[0] - b[2]) > 160 or abs(a[1] - b[1]) > 80 for a, b in both)
+        return apart >= 3 and apart > 0.2 * min(sum(r is not None for r in seen[i]), sum(r is not None for r in seen[j]))
+
+    good: list[int] = []
+    for i in sorted(range(len(looks)), key=trust, reverse=True):
+        if not any(clash(i, j) for j in good):
+            good.append(i)
+    return [looks[i] for i in sorted(good)]
+
+
+# What tells the shooter from everyone else near the ball, and how much each counts. Fitted on made
+# baskets from five games, and checked on each game with weights from the other four.
+WEIGHTS = np.array([-0.45, -0.46, -1.01, 0.79, 0.2, 0.89, 0.99, 0.95, 0.13])
+
+
+def shooters(make: int, path: list, tracks: list[dict], white: bool) -> list[tuple[float, int, dict]]:
+    """Everyone in that color who may have taken the shot, likeliest first: (chance, when he let go, track)."""
+    held: dict[int, list] = {}
     for f, b in path:
         if not make - 110 <= f <= make:
             continue
         cx, cy, d = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2, max(b[2] - b[0], b[3] - b[1], 14)
+        near = []
         for ti, t in enumerate(tracks):
             j = int(np.argmin([abs(a - f) for a in t["f"]]))
             e = t["e"][j]
@@ -375,29 +491,66 @@ def _shooter(make: int, path: list, tracks: list[dict], white: bool) -> tuple[in
             hands = min([float(np.hypot(p[0] - cx, p[1] - cy)) for p in e["k"] if p[2] > 0.25] or [999.0]) / d
             on_body = x0 - 0.2 * w < cx < x1 + 0.2 * w and y0 - 0.22 * h < cy < y0 + 0.45 * h
             if hands < 1.7 or on_body:
-                held.append((f, ti, min(hands, 1.9 if on_body else 9.0)))
+                arms = max([(e["sh"] - p[1]) / h for p in e["k"] if p[2] > 0.25] or [0.0])
+                near.append((ti, hands, on_body, (e["sh"] - cy) / h, arms))
+        for ti, hands, on_body, above, arms in near:
+            held.setdefault(ti, []).append((f, hands, on_body, above, arms, hands == min(n[1] for n in near)))
     if not held:
-        return None
-    last = max(q[0] for q in held)
-    score: dict[int, float] = {}
-    for f, ti, m in held:
-        if last - f <= 45:
-            score[ti] = score.get(ti, 0) + (2 - m) * float(np.exp(-(last - f) / 30))
-    return last, tracks[max(score, key=lambda t: score[t])]
+        return []
+    last = max(q[0] for h in held.values() for q in h)
+    grip = {ti: sum((2 - min(m, 1.9 if on else 9.0)) * float(np.exp(-(last - f) / 30)) for f, m, on, *_ in h if last - f <= 45)
+            for ti, h in held.items()}
+    most = max(grip.values()) or 1.0
+    ids, let_go, score = list(held), [], []
+    for ti in ids:
+        h = held[ti]
+        end = max(q[0] for q in h)
+        late = [q for q in h if end - q[0] <= 10]
+        let_go.append(end)
+        score.append(float(WEIGHTS @ np.array([
+            min((last - end) / 30, 3),  # someone else had it after him
+            (make - end) / 30,  # long before it went in
+            min(min(q[1] for q in late), 3),  # ball far from his hands
+            min(sum(end - q[0] <= 45 for q in h), 30) / 30,  # had it for a while
+            len(h) / max(1, len(path)),
+            np.clip(max(q[3] for q in late), -0.5, 1),  # ball above his shoulders
+            np.clip(max(q[4] for q in late), -0.5, 0.8),  # arms up
+            grip[ti] / most,
+            np.mean([q[5] for q in late]),  # nobody closer to it
+        ])))
+    chance = np.exp(np.array(score) - max(score))
+    chance /= chance.sum()
+    return sorted(((float(p), f, tracks[ti]) for p, f, ti in zip(chance, let_go, ids)), key=lambda q: -q[0])
+
+
+def _shooter(make: int, path: list, tracks: list[dict], white: bool) -> tuple[int, dict] | None:
+    """The likeliest shooter in that color, and when he let go."""
+    found = shooters(make, path, tracks, white)
+    return found[0][1:] if found else None
 
 
 def _votes(track: dict, at: int, reads: np.ndarray) -> dict[str, float]:
     """Votes per number. Clear reads, and reads close to the shot, count far more than guesses."""
     out = dict.fromkeys(NUMBERS, 0.0)
     for f, e in zip(track["f"], track["e"]):
-        if e["i"] < 0 or reads[e["i"]][0] < 0.5:
+        if e["i"] < 0 or reads[e["i"]][0] < 0.1:
             continue
         p = reads[e["i"]]
         near = float(np.exp(-abs(f - at) / 90))
         for z in NUMBERS:
             tens = 10 if len(z) == 1 else int(z[0])
-            out[z] += near * float(p[0] * p[1 + tens] * p[12 + int(z[-1])]) ** 2
+            out[z] += near * float(p[0]) * float(p[1 + tens] * p[12 + int(z[-1])]) ** 3
     return {z: round(v, 3) for z, v in out.items() if v > 0.01}
+
+
+def name_shooter(make: int, path: list, tracks: list[dict], white: bool, reads: np.ndarray, start: float) -> dict | None:
+    """What picks.py needs to name the shooter in that color. `start` is the film time of frame 0."""
+    found = shooters(make, path, tracks, white)
+    if not found:
+        return None
+    maybe = [{"chance": round(p, 3), "votes": _votes(t, f, reads)} for p, f, t in found if p >= 0.02]
+    # Who held it last says which team scored, even when another player is the likelier shooter.
+    return {"let_go": round(start + max(f for _, f, _ in found) / FPS, 2), "votes": maybe[0]["votes"], "maybe": maybe}
 
 
 def read_basket(models: Models, film: Path, t_event: float, between: list[float] | None = None,
@@ -434,9 +587,7 @@ def read_basket(models: Models, film: Path, t_event: float, between: list[float]
     tracks = _tracks(people)
     reads = models.read_numbers(crops)
     for color in ("white", "dark"):
-        s = _shooter(make, path, tracks, color == "white")
-        if s:
-            out[color] = {"let_go": round(start + s[0] / FPS, 2), "votes": _votes(s[1], s[0], reads)}
+        out[color] = name_shooter(make, path, tracks, color == "white", reads, start)
     return out
 
 
@@ -469,6 +620,7 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         ok = coreml_ok(film, float(job["check_coreml"]))
         Path(job["answer"]).write_text(json.dumps({"coreml": ok}))
         return
+    from .shooters import read_shot  # it uses this module too
     models = Models(coreml=bool(job.get("coreml")))
     left = any(not Path(b["out"]).exists() for b in job["baskets"])
     hoops = learn_hoops(film, job.get("makes") or [float(b["t"]) for b in job["baskets"]]) if left else []
@@ -478,11 +630,11 @@ def main(argv: list[str], log: Callable[[str], None] = lambda s: print(s, flush=
         if out.exists():
             continue
         t0 = time.time()
-        r = read_basket(models, film, float(b["t"]), b.get("between"), hoops)
+        r = read_shot(models, film, float(b["t"]), hoops) if b.get("miss") else read_basket(models, film, float(b["t"]), b.get("between"), hoops)
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(r))
         os.replace(tmp, out)
-        log(f"read the basket at {b['t']} in {time.time() - t0:.0f} s")
+        log(f"read the {'miss' if b.get('miss') else 'basket'} at {b['t']} in {time.time() - t0:.0f} s")
 
 
 if __name__ == "__main__":

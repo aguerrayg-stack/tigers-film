@@ -106,8 +106,8 @@ def cmd_uninstall_service(_: argparse.Namespace) -> None:
 
 
 def cmd_export_labels(_: argparse.Namespace) -> None:
-    """Save each game's made baskets (with the coach's confirmed scorers) and box score as JSON
-    under the film folder, so they can be used to train and check the scorer reader."""
+    """Save each game's made baskets and missed shots (with the players the coach confirmed) and box score
+    as JSON under the film folder, so they can be used to train and check the jersey reader."""
     import json
 
     eng = _engine()
@@ -140,7 +140,7 @@ def main() -> None:
         ("run", cmd_run, "watch the inbox and run jobs until stopped"),
         ("once", cmd_once, "scan the inbox and run queued jobs once"),
         ("join", cmd_join, "join film parts (1st half, 2nd half) into one file in the inbox"),
-        ("export-labels", cmd_export_labels, "save confirmed made baskets as training labels"),
+        ("export-labels", cmd_export_labels, "save confirmed scorers and shooters as training labels"),
         ("install-service", cmd_install_service, "start the engine automatically at login (macOS)"),
         ("uninstall-service", cmd_uninstall_service, "stop starting at login"),
     ]:

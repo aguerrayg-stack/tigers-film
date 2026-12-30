@@ -11,13 +11,17 @@ import type { TagRow } from "@/lib/playTags";
 import { tagLabels } from "@/lib/clipTags";
 import { useTags } from "@/lib/useTags";
 import ClipPlayer from "./ClipPlayer";
+import JerseyChips, { CHIP, PLAIN } from "./JerseyChips";
+import ReboundPicker from "./ReboundPicker";
+import { canRebound, countRebounds, reboundOf, reboundsFromTally, tallyDiffers, type Rebound } from "@/lib/rebounds";
+import type { TallyEventRow } from "@/lib/tallyMatch";
 import WatchAndTag from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
 import TagBar from "./TagBar";
 import ZonePicker, { zoneChange, zoneOfClip } from "./ZonePicker";
 import Watch, { canWatch } from "./Watch";
 
-type Filter = "us" | "opp" | "all" | "ft" | "removed";
+type Filter = "us" | "opp" | "all" | "oreb" | "check" | "ft" | "removed";
 type Undo = { id: string; what: string; before: Partial<ClipEvent> };
 
 const quarter = (e: ClipEvent) => (e.period ? (e.period > 4 ? "OT" : `Q${e.period}`) : "Q?");
@@ -27,9 +31,9 @@ const isFt = (e: ClipEvent) => e.type === "ft_missed";
  * Missed shots the Mac found by watching the hoops in the film. The team comes with each one;
  * the coach can add who shot it, tag it, or throw out a clip that isn't a missed shot.
  */
-export default function MissedShots({ game, events, stats, job, ourName, isCoach, oppRoster, tagRows, teamTags, hasMakes, view = "film", switcher }: {
+export default function MissedShots({ game, events, stats, job, ourName, isCoach, oppRoster, tagRows, teamTags, makes, plays, hasMakes, view = "film", switcher }: {
   game: Game; events: ClipEvent[]; stats: StatLine[]; job: EngineJob | null; ourName: string; isCoach: boolean;
-  oppRoster: OppPlayer[]; tagRows: TagRow[]; teamTags: string[]; /** Misses are the shots that aren't made baskets, so those come first. */ hasMakes: boolean;
+  oppRoster: OppPlayer[]; tagRows: TagRow[]; teamTags: string[]; /** Line the film up with the Tally's plays, to compare rebounds. */ makes: ClipEvent[]; plays: TallyEventRow[]; /** Misses are the shots that aren't made baskets, so those come first. */ hasMakes: boolean;
   /** The clips to watch and tag, or the button that finds them. */ view?: "film" | "setup"; switcher?: React.ReactNode;
 }) {
   const router = useRouter();
@@ -44,7 +48,18 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
   const [undo, setUndo] = useState<Undo | null>(null);
   const [watching, setWatching] = useState(false);
   const { tags, custom, toggle, error: tagError } = useTags(events, NO_PLAYS, tagRows, teamTags);
-  const scorers = useMemo(() => scorersFrom(stats, game.opponent, oppRoster).filter((s) => s.jersey), [stats, game.opponent, oppRoster]);
+  // The rosters, plus any number the Tally or the coach has used in this game
+  const scorers = useMemo(() => {
+    const out = scorersFrom(stats, game.opponent, oppRoster).filter((s) => s.jersey);
+    const add = (side: "us" | "opp" | null, jersey: string | null | undefined, name?: string | null) => {
+      if (side && jersey && !out.some((s) => s.side === side && s.jersey === jersey)) out.push(scorerByNumber(side, jersey, name));
+    };
+    for (const p of plays) add(p.side, p.jersey, p.player_name);
+    for (const e of [...makes, ...events]) if (e.confirmed_at && !e.extra?.rejected) add(e.side, e.jersey_read);
+    return out;
+  }, [stats, game.opponent, oppRoster, plays, makes, events]);
+
+  const tallyRebounds = useMemo(() => reboundsFromTally(makes, events, plays), [makes, events, plays]);
 
   const running = job?.status === "queued" || job?.status === "running";
   useEffect(() => {
@@ -56,7 +71,8 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
   const kept = events.filter((e) => !e.extra?.rejected);
   const lists: Record<Filter, ClipEvent[]> = {
     us: kept.filter((e) => e.side === "us" && !isFt(e)), opp: kept.filter((e) => e.side === "opp" && !isFt(e)),
-    all: kept, ft: kept.filter(isFt), removed: events.filter((e) => e.extra?.rejected),
+    all: kept, oreb: kept.filter((e) => canRebound(e) && reboundOf(e)?.kind === "off"),
+    check: kept.filter((e) => canRebound(e) && !e.extra?.rebound && tallyDiffers(reboundOf(e), tallyRebounds.get(e.id))), ft: kept.filter(isFt), removed: events.filter((e) => e.extra?.rejected),
   };
 
   async function findMisses() {
@@ -81,7 +97,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
         <p className="muted">
           {events.length ? <>The clips are on the <Link className="underline hover:text-white" href={`/games/${game.id}?tab=film&show=misses`}>Film tab</Link>, under Missed.</>
             : !hasMakes ? "Find the made baskets first. Missed shots are the shots the scoreboard didn't count."
-            : "Your Mac watches both hoops and clips every shot that didn't go in. It takes about as long as the film itself."}
+            : "Your Mac watches both hoops and clips every shot that didn't go in. Then it reads who took each one, for you to check. It takes a bit longer than the film itself."}
         </p>
         {isCoach && hasMakes && (
           <button className={events.length ? "btn-ghost" : "btn"} disabled={busy || running || game.film_source !== "mac"} onClick={findMisses}>
@@ -105,6 +121,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
     );
   }
 
+  const reb = countRebounds(events);
   const shown = lists[filter];
   const current = shown.find((e) => e.id === sel) ?? shown[0] ?? null;
   const at = current ? shown.indexOf(current) : -1;
@@ -130,9 +147,14 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
     return save(e, { jersey_read: s?.jersey ?? null, title: s ? `${s.label} ${what(e)}` : null, confirmed_at: s ? new Date().toISOString() : null, extra }, s ? `shooter (${s.label})` : "shooter");
   };
   const setSide = (e: ClipEvent, side: "us" | "opp") => {
-    const { scorer_key: _k, scorer_label: _l, ...rest } = e.extra ?? {};
-    void _k; void _l;
+    const { scorer_key: _k, scorer_label: _l, rebound: _r, ...rest } = e.extra ?? {};
+    void _k; void _l; void _r;
     return save(e, { side, jersey_read: null, title: null, confirmed_at: null, extra: rest }, "team change");
+  };
+  const setRebound = (e: ClipEvent, r: Rebound | null) => {
+    const { rebound: _r, ...rest } = e.extra ?? {};
+    void _r;
+    return save(e, { extra: r ? { ...rest, rebound: r } : rest }, "rebound", filter === "check" || (filter === "oreb" && r?.kind !== "off"));
   };
   const reject = (e: ClipEvent) => save(e, { extra: { ...(e.extra ?? {}), rejected: true } }, "\"Not a miss\"", true);
   const putBack = (e: ClipEvent) => {
@@ -166,6 +188,8 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
   const filters: [Filter, string][] = [
     ...(scouting ? [["opp", game.opponent], ["us", ourName]] : [["us", ourName], ["opp", game.opponent]]) as [Filter, string][],
     ["all", "All"],
+    ...(lists.oreb.length ? [["oreb", "Off. reb."]] as [Filter, string][] : []),
+    ...(isCoach && (lists.check.length || filter === "check") ? [["check", "Check reb."]] as [Filter, string][] : []),
     ...(lists.ft.length ? [["ft", "Free throws"]] as [Filter, string][] : []),
     ...(lists.removed.length ? [["removed", "Not misses"]] as [Filter, string][] : []),
   ];
@@ -174,7 +198,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
 
   return (
     <section className="space-y-2" aria-label="Missed shots">
-      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare />}
+      <WatchAndTag film={<ClipPlayer event={current} film={game} autoPlay={!!sel} bare canTrim={isCoach} />}
         position={at >= 0 ? `${at + 1} of ${shown.length}` : ""} onPrev={at > 0 ? () => setSel(shown[at - 1].id) : undefined} onNext={next}
         strip={<BasketStrip baskets={shown} current={current?.id ?? null} tagged={new Set([...tags].filter(([, t]) => t.length).map(([id]) => id))} onPick={setSel} />}
         below={
@@ -187,35 +211,44 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
         {switcher}
         <div className="flex flex-wrap gap-1 text-sm" role="group" aria-label="Which missed shots">
           {filters.map(([f, label]) => (
-            <button key={f} type="button" aria-pressed={filter === f} onClick={() => { setFilter(f); setSel(null); }} className={`seg ${filter === f ? "seg-on" : ""}`}>
+            <button key={f} type="button" aria-pressed={filter === f} onClick={() => { setFilter(f); setSel(null); }} className={`seg lg:px-1.5 ${filter === f ? "seg-on" : ""}`}>
               {label} <span className="tabular-nums opacity-70">{lists[f].length}</span>
             </button>
           ))}
         </div>
+        {(filter === "oreb" || filter === "check") && reb.open < lists.all.filter(canRebound).length && (
+          <p className="text-xs text-white/60">
+            Rebounds off these misses. {(scouting ? ["opp", "us"] as const : ["us", "opp"] as const).map((s) => `${s === "us" ? ourName : game.opponent}: ${reb[s].off} offensive, ${reb[s].def} defensive`).join(". ")}.
+            {reb.open > 0 && ` ${reb.open} not marked.`}
+          </p>
+        )}
         </>}>
         {current ? (
-          <div className="flex flex-col gap-3 rounded-xl bg-panel p-3.5 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
-            <div className="space-y-3 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
-            <div>
-              <p className="text-[13px] text-white/60">
-                Miss {at + 1} of {shown.length} · {quarter(current)}{current.game_clock && ` ${current.game_clock}`} · film {fmtTime(current.t_event_s ?? current.t_start_s)}
-              </p>
-              <p className="text-xl font-bold tracking-tight">{current.extra?.scorer_label ?? sideName(current)}, {what(current)}</p>
-            </div>
+          <div className="flex flex-col gap-2 rounded-xl bg-panel p-3 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
+            <div className="space-y-2 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
+            <p className="text-[13px] text-white/60">
+              <span className="text-base font-bold tracking-tight text-white">{current.extra?.scorer_label ?? sideName(current)}, {what(current)}</span>{" "}
+              <span className="whitespace-nowrap">{at + 1} of {shown.length} · {quarter(current)}{current.game_clock && ` ${current.game_clock}`} · {fmtTime(current.t_event_s ?? current.t_start_s)}</span>
+            </p>
             {current.extra?.fouled && !current.extra.rejected && (
               <p className="text-xs text-amber-300">Free throws came right after, so there was probably a foul on this shot. If so, it isn&apos;t a missed shot in the box score.</p>
             )}
             {isCoach && (current.extra?.rejected
               ? <button className="btn-ghost" disabled={busy} onClick={() => putBack(current)}>Put back</button>
-              : <Shooter key={`${current.id}:${current.side}`} e={current} scorers={scorers} busy={busy} onPick={setShooter} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />)}
+              : current.side ? <Shooter key={current.id} e={current} side={current.side} scorers={scorers} busy={busy} onPick={setShooter} />
+              : <Wrong e={current} busy={busy} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />)}
             {isCoach && !current.extra?.rejected && !isFt(current) && (
               <ZonePicker key={`${current.id} zone`} value={zoneOfClip(current)}
                 onPick={(z) => { const c = zoneChange(z); void save(current, { ...c.cols, extra: { ...(current.extra ?? {}), ...c.extra } }, "zone"); }} />
+              )}
+            {isCoach && !isFt(current) && !current.extra?.rejected && (
+              <ReboundPicker key={`rebound:${current.id}`} e={current} scorers={scorers} names={{ us: ourName, opp: game.opponent }} tally={tallyRebounds.get(current.id)} busy={busy} onPick={setRebound} />
             )}
             </div>
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
             )}
+            {isCoach && current.side && !current.extra?.rejected && <Wrong e={current} busy={busy} onSide={setSide} onReject={reject} names={{ us: ourName, opp: game.opponent }} />}
             {tagError && <p role="alert" className="text-sm text-amber-200">{tagError}</p>}
           </div>
         ) : <p className="rounded-xl bg-panel p-3.5 font-semibold">No missed shots here.</p>}
@@ -227,40 +260,31 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
 
 const NO_PLAYS: never[] = [];
 
-/** Who shot it, plus the ways a clip can be wrong. */
-function Shooter({ e, scorers, busy, names, onPick, onSide, onReject }: {
-  e: ClipEvent; scorers: Scorer[]; busy: boolean; names: Record<"us" | "opp", string>;
-  onPick: (e: ClipEvent, s: Scorer | null) => void; onSide: (e: ClipEvent, side: "us" | "opp") => void; onReject: (e: ClipEvent) => void;
+/** Who shot it. Each tap is also a label to train the jersey reader on, so the film's guess is kept beside it. */
+function Shooter({ e, side, scorers, busy, onPick }: {
+  e: ClipEvent; side: "us" | "opp"; scorers: Scorer[]; busy: boolean; onPick: (e: ClipEvent, s: Scorer | null) => void;
 }) {
-  const side = scorers.filter((s) => s.side === e.side);
-  const [num, setNum] = useState("");
-  const typed = /^\d{1,2}$/.test(num) && e.side ? side.find((s) => s.jersey === num) ?? scorerByNumber(e.side, num) : null;
-  const picked = e.extra?.scorer_key ?? "";
-  const options = picked && !side.some((s) => s.key === picked) && e.side && e.jersey_read ? [...side, scorerByNumber(e.side, e.jersey_read)] : side;
-  const chosen = options.find((s) => s.key === picked || (picked && s.jersey === e.jersey_read))?.key ?? "";
+  const picked = e.extra?.scorer_key ? e.jersey_read : null;
+  // The Mac's guess from the jersey, until a shooter is picked
+  const guess = picked ? undefined : e.extra?.film_jersey;
+  return (
+    <div role="group" aria-label="Who missed it">
+      <JerseyChips title={guess ? `Who missed it? The film looks like #${guess}.` : "Who missed it?"} side={side} players={scorers} value={picked}
+        hint={guess} hintFrom="the best guess from the film" what="Missed by" busy={busy} onPick={(s) => onPick(e, s)} />
+    </div>
+  );
+}
+
+/** The ways a clip can be wrong. */
+function Wrong({ e, busy, names, onSide, onReject }: {
+  e: ClipEvent; busy: boolean; names: Record<"us" | "opp", string>; onSide: (e: ClipEvent, side: "us" | "opp") => void; onReject: (e: ClipEvent) => void;
+}) {
   const other = e.side === "us" ? "opp" : "us";
   return (
-    <div className="space-y-2">
-      {e.side && (
-        <div className="flex gap-2 group-data-[big]:lg:flex-wrap">
-          {options.length > 0 && (
-            <select className="input group-data-[big]:lg:basis-full" aria-label="Who shot it" disabled={busy} value={chosen} onChange={(ev) => onPick(e, options.find((s) => s.key === ev.target.value) ?? null)}>
-              <option value="">Who shot it?</option>
-              {options.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-            </select>
-          )}
-          <form className="flex shrink-0 gap-2" onSubmit={(ev) => { ev.preventDefault(); if (typed) onPick(e, typed); }}>
-            <input className="input w-16 font-mono" inputMode="numeric" maxLength={2} aria-label="Shooter's jersey number" placeholder={options.length ? "or #" : "#"}
-              value={num} onChange={(ev) => setNum(ev.target.value.replace(/\D/g, ""))} />
-            {(typed || !options.length) && <button className="btn" disabled={busy || !typed}>Save</button>}
-          </form>
-        </div>
-      )}
-      <div className="flex flex-wrap gap-2 text-xs">
-        {e.side ? <button className="btn-ghost" disabled={busy} onClick={() => onSide(e, other)}>{names[other]} shot it</button>
-          : (["us", "opp"] as const).map((s) => <button key={s} className="btn-ghost" disabled={busy} onClick={() => onSide(e, s)}>{names[s]} shot it</button>)}
-        <button className="btn-ghost" disabled={busy} onClick={() => onReject(e)}>Not a missed shot</button>
-      </div>
+    <div className="flex flex-wrap gap-1.5 group-data-[big]:order-last lg:gap-1">
+      {e.side ? <button className={`${CHIP} ${PLAIN}`} disabled={busy} onClick={() => onSide(e, other)}>{names[other]} shot it</button>
+        : (["us", "opp"] as const).map((s) => <button key={s} className={`${CHIP} ${PLAIN}`} disabled={busy} onClick={() => onSide(e, s)}>{names[s]} shot it</button>)}
+      <button className={`${CHIP} ${PLAIN}`} disabled={busy} onClick={() => onReject(e)}>Not a missed shot</button>
     </div>
   );
 }

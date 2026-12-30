@@ -51,7 +51,7 @@ export default async function Playlists({ searchParams }: PageProps<"/playlists"
 
       {show === "ours" && (players.length ? (
         <ul className={CARDS}>
-          {players.map((p) => <li key={p.jersey}><PlayerCard p={p} ppg={ppg.get(p.jersey)} note={note(p.baskets)} /></li>)}
+          {players.map((p) => <li key={p.jersey}><PlayerCard p={p} assists={players.some((x) => x.assists > 0)} ppg={ppg.get(p.jersey)} note={note(p.baskets)} /></li>)}
         </ul>
       ) : <p className="rounded-2xl bg-panel p-4 muted">No confirmed baskets yet. Confirm who scored on a game&apos;s Film tab and that player shows up here.</p>)}
 

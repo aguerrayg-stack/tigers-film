@@ -45,6 +45,7 @@ export default async function ScoutedGame({ params, searchParams }: PageProps<"/
           <p className="muted">{all ? `${howMany} games on film` : [theirResult(g), fmtDate(g.game_date)].filter(Boolean).join(", ")}</p>
         </div>
         <span className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          {!all && show && show.baskets.length > 0 && <Link href={`${film}?watch=scoring`} className="btn-ghost">Scoring progression</Link>}
           {role === "coach" && !all && <Link href={film} className="btn-ghost">Film and tags</Link>}
           {t && <Link href={`${scoutHref(t.name)}?view=report`} className="btn-ghost">Scouting report</Link>}
           {show && show.baskets.length > 0 && <Link href={scoutHref(show.name, undefined, only)} className="btn order-first sm:order-none">Watch the whole team</Link>}
@@ -60,7 +61,7 @@ export default async function ScoutedGame({ params, searchParams }: PageProps<"/
 
       {show && show.players.length > 0 && (
         <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-          {show.players.map((p) => <li key={p.jersey}><PlayerCard p={p} href={scoutHref(show.name, p.jersey, only)} note={habits(p.baskets.map((e) => e.id), tags)} /></li>)}
+          {show.players.map((p) => <li key={p.jersey}><PlayerCard p={p} assists={show.players.some((x) => x.assists > 0)} href={scoutHref(show.name, p.jersey, only)} note={habits(p.baskets.map((e) => e.id), tags)} /></li>)}
         </ul>
       )}
       {left > 0 ? [...show!.toCheck].map(([game, n]) => (
