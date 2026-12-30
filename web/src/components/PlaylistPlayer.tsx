@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtTime } from "@/lib/season";
@@ -19,21 +19,20 @@ type Item = { id: string; note: string | null; events: ClipEvent & { games: { op
 const KINDS = [["all", "Any shot"], ["three", "Threes"], ["two", "Twos"]] as const;
 const CHIP = "shrink-0 rounded-lg border px-3 py-1.5 text-sm whitespace-nowrap transition focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none";
 const ON = "border-accent bg-accent font-semibold text-black", OFF = "border-line hover:border-accent/60";
-const GROUP_BY = [["play", "Play type"], ["game", "Game"], ["shot", "Shot"], ["quarter", "Quarter"], ["player", "Player"]] as const;
+const GROUP_BY = [["game", "Game"], ["play", "Play type"], ["shot", "Shot"], ["quarter", "Quarter"], ["player", "Player"]] as const;
 type GroupBy = (typeof GROUP_BY)[number][0];
+type Kind = (typeof KINDS)[number][0];
 const SHOTS = ["Threes", "Twos", FOULED];
 /** Lists this short are easier to read with every folder open. */
 const SHORT_LIST = 8;
 
-/** The last way they grouped clips on this device, so the next player opens the same way. */
-const GROUP_KEY = "war-room:group-clips-by", GROUP_EVENT = "war-room:group";
-let groupNow: string | null = null; // for a browser that blocks storage
-const readGroup = () => { try { return localStorage.getItem(GROUP_KEY) ?? groupNow; } catch { return groupNow; } };
-const saveGroup = (by: GroupBy) => { groupNow = by; try { localStorage.setItem(GROUP_KEY, by); } catch {} window.dispatchEvent(new Event(GROUP_EVENT)); };
-const onGroup = (cb: () => void) => { window.addEventListener(GROUP_EVENT, cb); return () => window.removeEventListener(GROUP_EVENT, cb); };
-type Kind = (typeof KINDS)[number][0];
+/** The score right after a basket, the scorer's team first. Empty when the film's scoreboard gave none. */
+const scoreAfter = ({ side, extra }: ClipEvent) => {
+  const us = extra?.score_us, opp = extra?.score_opp;
+  return us == null || opp == null ? "" : side === "opp" ? `${opp}-${us}` : `${us}-${opp}`;
+};
 
-/** Plays clips one after another, with the list beside the film, in folders by play type, game, shot, quarter or player. */
+/** Plays clips one after another, with the list beside the film, in folders by game, play type, shot, quarter or player. */
 export default function PlaylistPlayer({ items: all, isCoach, filters = false, names = false, tags = {} }: {
   items: Item[]; isCoach: boolean; /** Tag names by event id. */ tags?: Record<string, string[]>; /** One player's baskets: let them pick a game or a kind of shot. */ filters?: boolean; /** A whole team's baskets: put the scorer on each line. */ names?: boolean;
 }) {
@@ -48,11 +47,9 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   /** Clips ticked to watch by themselves, by item id. */
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const { urls } = useClipUrls(items.flatMap((it) => (canWatch(it.events) ? [it.events.clip_path!] : [])));
-  // Play types once most clips have one. A playlist the coach put in order keeps its order.
+  // Opens by game, in the order they scored. Sorting any other way is up to the person watching.
+  const [by, setBy] = useState<GroupBy>("game");
   const groupings = GROUP_BY.filter(([k]) => k !== "player" || names);
-  const savedBy = useSyncExternalStore(onGroup, readGroup, () => null);
-  const by: GroupBy = !filters ? "game" : groupings.find(([k]) => k === savedBy)?.[0]
-    ?? (items.filter((it) => tags[it.events.id]?.length).length * 2 > items.length ? "play" : "game");
   /** Folders opened or closed by hand. The rest: the one that's playing is open. */
   const [folders, setFolders] = useState<Record<string, boolean>>({});
   const [watching, setWatching] = useState(false);
@@ -145,7 +142,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
         clips={watchable.map((it) => ({
           event: it.events, tags: tagsOf(it),
           who: it.events.extra?.scorer_label ?? it.events.title ?? "Clip",
-          detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", assistText(it.events), it.note ?? ""].filter(Boolean).join(", "),
+          detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", filters ? scoreAfter(it.events) : "", assistText(it.events), it.note ?? ""].filter(Boolean).join(", "),
           group: filters ? heading(it) : undefined,
         }))} />
     );
@@ -195,7 +192,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                 <button className="btn-ghost" disabled={at === 0} onClick={() => go(at - 1)}>Back</button>
                 <button className="btn" disabled={at === shown.length - 1} onClick={() => go(at + 1)}>Next</button>
                 {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" onClick={() => setWatching(true)}>Watch full screen</button>}
-                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
+                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> {filters && scoreAfter(cur.events) && <b className="tabular-nums">{scoreAfter(cur.events)}</b>} <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
                 <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
                 {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
               </div>
@@ -216,7 +213,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
             ) : filters ? (
               <div role="group" aria-label="Group clips by" className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
                 {groupings.map(([k, label]) => (
-                  <button key={k} type="button" aria-pressed={by === k} onClick={() => { saveGroup(k); restart(); }} className={`seg flex-1 px-2 text-[13px] ${by === k ? "seg-on" : ""}`}>{label}</button>
+                  <button key={k} type="button" aria-pressed={by === k} onClick={() => { setBy(k); restart(); }} className={`seg flex-1 px-2 text-[13px] ${by === k ? "seg-on" : ""}`}>{label}</button>
                 ))}
               </div>
             ) : <span className="text-white/60">Tap a clip to play it, or tick a few to watch together.</span>}
@@ -256,7 +253,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                         <button onClick={() => play(n)} aria-current={on || undefined} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-1.5 text-left text-sm">
                           <Thumb event={it.events} url={urls?.get(it.events.clip_path ?? "")} className={`w-24 ${on ? "ring-2 ring-accent" : ""}`} />
                           <span className="min-w-0 flex-1">
-                            <span className={`block truncate font-semibold ${on ? "text-accent" : ""}`}>{title(it)}</span>
+                            <span className={`flex gap-2 font-semibold ${on ? "text-accent" : ""}`}><span className="min-w-0 flex-1 truncate">{title(it)}</span>{filters && scoreAfter(it.events) && <span className="shrink-0 tabular-nums"><span className="sr-only">Score </span>{scoreAfter(it.events)}</span>}</span>
                             {filters && <span className="line-clamp-1 text-[13px] text-white/65">{tagsOf(it).filter((t) => t !== FOULED).join(", ")}</span>}
                             <span className="block truncate text-xs text-white/45">{by !== "game" && games.length > 1 ? `vs ${it.events.games.opponent}, ` : ""}{it.events.period ? `${it.events.period > 4 ? "OT" : `Q${it.events.period}`} ` : ""}{fmtTime(it.events.t_event_s ?? it.events.t_start_s)}{assistText(it.events) && `, ${assistText(it.events)}`}</span>
                           </span>
