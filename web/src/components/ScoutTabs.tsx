@@ -14,8 +14,3 @@ export function TabStrip({ label, items }: { label: string; items: { label: stri
     </nav>
   );
 }
-
-/** Our own team's pages. */
-export function TeamTabs({ at }: { at: "games" | "shots" | "roster" }) {
-  return <TabStrip label="Our team" items={([["games", "Games"], ["shots", "Shot charts"], ["roster", "Roster"]] as const).map(([k, label]) => ({ label, href: `/${k}`, on: at === k }))} />;
-}

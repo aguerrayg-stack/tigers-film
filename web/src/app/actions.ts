@@ -50,43 +50,44 @@ export async function createGame(formData: FormData) {
   redirect(`/games/${data.id}`);
 }
 
-/** Add the final score to a game that was saved without one. */
-export async function saveScore(formData: FormData) {
-  const { supabase } = await coach();
-  const score = (k: string) => { const v = String(formData.get(k) ?? "").trim(); return /^\d{1,3}$/.test(v) ? Number(v) : null; };
-  const our_score = score("our_score"), opp_score = score("opp_score");
-  if (our_score == null || opp_score == null) throw new Error("Enter both scores.");
-  const { error } = await supabase.from("games").update({ our_score, opp_score }).eq("id", String(formData.get("id")));
-  if (error) throw new Error(error.message);
-  revalidatePath("/", "layout");
-}
-
 export async function deleteGame(formData: FormData) {
   const { supabase } = await coach();
   const id = String(formData.get("id"));
   const { error } = await supabase.from("games").delete().eq("id", id);
   if (error) throw new Error(error.message);
   revalidatePath("/", "layout");
-  redirect(formData.get("back") === "/scouting" ? "/scouting" : "/games");
+  redirect("/scouting");
 }
 
-export async function addPlayer(formData: FormData) {
+/** Only ever back to a page of the scout room. */
+const roomPage = (v: FormDataEntryValue | null) => (/^\/scouting(\/[\w-]+(\?games=all)?)?$/.test(String(v)) ? String(v) : "/scouting");
+
+/** The day we play a team we scout. It takes the place of the one saved before. */
+export async function setNextGame(formData: FormData) {
   const { supabase, team } = await coach();
-  const { error } = await supabase.from("players").insert({
-    team_id: team.id,
-    season: String(formData.get("season")),
-    jersey_number: String(formData.get("jersey_number")).trim(),
-    name: String(formData.get("name")).trim(),
-    position: String(formData.get("position") ?? "") || null,
+  const date = String(formData.get("game_date")), old = String(formData.get("old") ?? "");
+  const { error } = await supabase.from("games").insert({
+    team_id: team.id, season: seasonFor(date), game_date: date, opponent: String(formData.get("opponent")).trim(), location: String(formData.get("location") || "home"), kind: "game",
   });
   if (error) throw new Error(error.message);
-  revalidatePath("/roster");
+  if (old) await removeUpcoming(old);
+  revalidatePath("/", "layout");
+  redirect(roomPage(formData.get("back")));
 }
 
-export async function removePlayer(formData: FormData) {
-  const { supabase } = await coach();
-  await supabase.from("players").delete().eq("id", String(formData.get("id")));
-  revalidatePath("/roster");
+export async function clearNextGame(formData: FormData) {
+  await removeUpcoming(String(formData.get("id")));
+  revalidatePath("/", "layout");
+  redirect(roomPage(formData.get("back")));
+}
+
+/** Removes a date we saved, never a game with film, a score or clips. */
+async function removeUpcoming(id: string) {
+  const { supabase, team } = await coach();
+  const { count } = await supabase.from("events").select("id", { count: "exact", head: true }).eq("game_id", id);
+  if (count !== 0) return;
+  const { error } = await supabase.from("games").delete().eq("id", id).eq("team_id", team.id).eq("kind", "game").is("our_score", null).is("opp_score", null).is("film_source", null);
+  if (error) throw new Error(error.message);
 }
 
 export async function createPlaylist(formData: FormData) {

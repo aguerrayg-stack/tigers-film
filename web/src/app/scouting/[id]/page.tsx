@@ -7,11 +7,12 @@ import { habits, loadTags } from "@/lib/clipTags";
 import { oncePerFoul } from "@/lib/fouls";
 import { isScouting, loadGames } from "@/lib/games";
 import { loadScoutStats } from "@/lib/scoutStats";
-import { roomHref, roomTeams, scoutMenu, type Tool } from "@/lib/scoutRoom";
+import { roomHref, roomTeams, sharedTeams, scoutMenu, type Tool } from "@/lib/scoutRoom";
 import { fmtDate } from "@/lib/season";
 import { gameStills } from "@/lib/stills";
 import { theirResult } from "@/components/GameCard";
 import GameVisuals from "@/components/GameVisuals";
+import NextGame from "@/components/NextGame";
 import PlayerSelect from "@/components/PlayerSelect";
 import ShareScout from "@/components/ShareScout";
 import Thumb from "@/components/Thumb";
@@ -25,10 +26,10 @@ export default async function ScoutRoom({ params, searchParams }: PageProps<"/sc
   const { supabase, team, role } = await getSession();
   if (!team) notFound();
   await io(); // upcoming games depend on today's date
-  const [games, baskets] = await Promise.all([loadGames(supabase, team.id), loadBaskets(supabase, team.id)]);
+  const [games, baskets, shared] = await Promise.all([loadGames(supabase, team.id), loadBaskets(supabase, team.id), sharedTeams(supabase, team.id)]);
   const g = games.find((x) => x.id === id);
   if (!g) notFound();
-  const teams = roomTeams(games, baskets, g.season), here = teams.find((x) => sameTeam(x.name, g.opponent));
+  const teams = roomTeams(games, baskets, g.season, shared), here = teams.find((x) => sameTeam(x.name, g.opponent));
   if (!here) notFound();
   const isCoach = role === "coach", view = (["shots", "stats", "share"] as const).find((v) => v === sp.view);
   if (view === "share" && !isCoach) redirect(`/scouting/${id}`);
@@ -63,6 +64,7 @@ export default async function ScoutRoom({ params, searchParams }: PageProps<"/sc
         <h1 className={here.name.length > 8 ? "long" : ""}>{here.name}</h1>
         <p className="room-when">{here.next ? `${fmtDate(here.next.game_date)}, ${here.next.location === "away" ? "away" : here.next.location === "neutral" ? "neutral site" : "home"}${theirs.length > 1 ? "" : `. Film vs ${against(theirs[0])}`}`
           : all ? `${theirs.length} games on film` : [theirResult(g), `vs ${against(g)}`, fmtDate(g.game_date)].filter(Boolean).join(", ")}</p>
+        {isCoach && <NextGame key={here.next?.id ?? "none"} team={here.name} back={`/scouting/${id}${all ? "?games=all" : ""}`} next={here.next} />}
         {theirs.length > 1 && (
           <nav aria-label="Which film" className="mt-2 -ml-2.5 flex flex-wrap gap-1">
             <Link href={`/scouting/${id}?games=all${view ? `&view=${view}` : ""}`} {...seg(all)}>{howMany} games</Link>

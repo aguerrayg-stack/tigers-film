@@ -435,7 +435,6 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
         <div className="flex items-center gap-3">
           <button className="btn" disabled={busy || !ready} onClick={importAll}>Import {ready} file{ready === 1 ? "" : "s"}</button>
           <button className="btn-ghost" disabled={busy} onClick={() => setItems([])}>Clear</button>
-          <Link href="/shots" className="ml-auto muted hover:text-white">Season shot charts →</Link>
         </div>
       )}
     </section>

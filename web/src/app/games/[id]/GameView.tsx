@@ -112,7 +112,7 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
       <div className="flex flex-wrap items-center gap-x-4 lg:flex-nowrap">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 pt-3 lg:py-2.5">
           <h1 className="min-w-0 text-2xl font-bold">
-            <Link href={scouting ? `/scouting/${g.id}` : "/games"} aria-label={scouting ? "Back to their players" : "Back to games"} className="mr-2 text-white/50 hover:text-accent">‹</Link>
+            <Link href={`/scouting/${g.id}`} aria-label="Back to their players" className="mr-2 text-white/50 hover:text-accent">‹</Link>
             {scouting ? <>{g.opponent} <span className="font-normal text-white/50">vs {ourName}</span></> : <>{g.location === "away" ? "at " : "vs "}{g.opponent}</>}
           </h1>
           {has && (
@@ -122,19 +122,7 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
           )}
           <span className="text-sm text-white/60">{fmtDate(g.game_date)}{g.kind !== "game" ? ` · ${scouting ? "scouting film" : g.kind}` : ""}</span>
         </div>
-        {scouting ? (
-          <div className="pb-2 lg:ml-auto lg:py-2"><ScoutTabs items={scoutMenu({ team: g.opponent, game: g.id, all: false, scouting, isCoach })} at={tab === "film" ? (sp.watch === "scoring" ? "progression" : "tag") : tab} /></div>
-        ) : (
-        <nav className="flex w-full gap-1 text-[15px] lg:ml-auto lg:w-auto" aria-label="Game sections">
-          {TABS.map(([k, label]) => (
-            <Link key={k} href={href(k)} scroll={false} aria-current={tab === k ? "page" : undefined}
-              className={`border-b-2 px-3 py-3 whitespace-nowrap transition ${
-                tab === k ? "border-accent font-semibold text-white" : "border-transparent text-white/60 hover:text-white"}`}>
-              {label}
-            </Link>
-          ))}
-        </nav>
-        )}
+        <div className="pb-2 lg:ml-auto lg:py-2"><ScoutTabs items={scoutMenu({ team: g.opponent, game: g.id, all: false, scouting, isCoach })} at={tab === "film" ? (sp.watch === "scoring" ? "progression" : "tag") : tab} /></div>
       </div>
 
       {tab === "film" && (
@@ -162,7 +150,6 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
 
       {tab === "shots" && (
         <div className="mx-auto max-w-6xl space-y-4">
-          <Link href="/shots" className="block text-right text-sm text-white/60 hover:text-white">Season shot charts →</Link>
           <GameShotsSection supabase={supabase} game={g} stats={lines} ourName={ourName} isCoach={isCoach} />
         </div>
       )}
@@ -183,7 +170,7 @@ export default async function GameView({ id, sp, under }: { id: string; sp: Reco
           {isCoach && (
             <form action={deleteGame} className="text-right">
               <input type="hidden" name="id" value={g.id} />
-              <input type="hidden" name="back" value={scouting ? "/scouting" : "/games"} />
+              <span className="mr-4 text-xs text-white/40">Team ID for the Mac engine: <span className="font-mono select-all">{team.id}</span></span>
               <button className="muted hover:text-red-400">Delete game</button>
             </form>
           )}

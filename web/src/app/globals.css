@@ -131,6 +131,11 @@ body:has([data-room]:not([style*="display: none"])) .site-head nav { max-width: 
 .room-side h1 { font-size: 3.9rem; line-height: 0.86; }
 .room-side h1.long { font-size: 2.8rem; }
 .room-when { margin-top: 0.4rem; font-size: 1.2rem; color: rgb(255 255 255 / 0.85); }
+.room-next { position: relative; display: inline-block; font-size: 1.05rem; }
+.room-next summary { cursor: pointer; padding: 0.3rem 0; color: rgb(255 255 255 / 0.7); text-decoration: underline; text-underline-offset: 4px; list-style: none; }
+.room-next summary::-webkit-details-marker { display: none; }
+.room-next summary:hover { color: #fff; }
+.room-next > div { position: absolute; z-index: 5; left: 0; top: 100%; width: 20.5rem; max-width: calc(100vw - 2rem); padding: 1rem; background: #1f1f25; box-shadow: 0 12px 40px #000a; }
 .room-menu { display: flex; flex-wrap: wrap; gap: 0.45rem 0.38rem; margin-top: 0.75rem; }
 .room-menu a { position: relative; isolation: isolate; padding: 0.75rem 0.46rem; font-size: 1.02rem; line-height: 1; color: rgb(255 255 255 / 0.8); }
 .room-menu a::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(-10deg); background: rgb(255 255 255 / 0.1); }

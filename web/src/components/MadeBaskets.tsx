@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { assistsFromTally, assistText, passer, type Assist } from "@/lib/assists";
@@ -339,38 +338,6 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
   }
 
   /** One playlist per scorer: "#2 Pep: made baskets vs McAllen 12/10". Rebuilt each time. */
-  async function makePlaylists() {
-    setBusy(true); setMsg(null);
-    const supabase = createClient();
-    const groups = new Map<string, { label: string; items: ClipEvent[] }>();
-    for (const e of events) {
-      if (!e.confirmed_at || !e.extra?.scorer_key) continue;
-      const g = groups.get(e.extra.scorer_key) ?? { label: e.extra.scorer_label ?? "Unknown", items: [] };
-      g.items.push(e);
-      groups.set(e.extra.scorer_key, g);
-    }
-    const date = new Date(game.game_date + "T12:00:00").toLocaleDateString("en-US", { month: "numeric", day: "numeric" });
-    let made = 0;
-    for (const { label, items } of groups.values()) {
-      const name = `${label}: made baskets vs ${game.opponent} ${date}`;
-      const { data: existing } = await supabase.from("playlists").select("id").eq("team_id", game.team_id).eq("name", name).maybeSingle();
-      let id = existing?.id as string | undefined;
-      if (id) await supabase.from("playlist_items").delete().eq("playlist_id", id);
-      else {
-        const { data, error } = await supabase.from("playlists").insert({
-          team_id: game.team_id, name, description: `Found on the scoreboard and confirmed by the coach.`,
-        }).select("id").single();
-        if (error) { setBusy(false); return setMsg(error.message); }
-        id = data.id;
-      }
-      const rows = items.sort((a, b) => a.t_start_s - b.t_start_s).map((e, i) => ({ playlist_id: id, event_id: e.id, position: i }));
-      const { error } = await supabase.from("playlist_items").insert(rows);
-      if (error) { setBusy(false); return setMsg(error.message); }
-      made++;
-    }
-    setBusy(false);
-    setMsg(made ? `Made ${made} playlists. Open Playlists to watch them.` : "Confirm some baskets first.");
-  }
 
   const sideName = (e: ClipEvent) => (e.side === "us" ? ourName : game.opponent);
   const scoreAfter = (e: ClipEvent) =>
@@ -423,7 +390,6 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
             {(plays.length > 0 || events.some((e) => e.extra?.board_jersey || e.extra?.film_jersey)) && (
               <button className="btn-ghost" disabled={busy || running} onClick={() => fillFromTally()}>Fill in scorers</button>
             )}
-            {confirmed > 0 && <button className="btn-ghost" disabled={busy} onClick={makePlaylists}>Make player playlists</button>}
             {undoButton}
           </div>
         )}
@@ -475,8 +441,6 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
           <div className="flex flex-wrap items-center gap-2">
             {watchable.length > 0 && <button type="button" className="btn" onClick={() => setWatching("shown")}>Watch full screen</button>}
             {events.some(canWatch) && <button type="button" className="btn-ghost" title="Every basket of the game in order, with the score building on the film" onClick={() => setWatching("scoring")}>Scoring progression</button>}
-            {!scouting && confirmed > 0 && <Link className="btn-ghost hidden lg:inline-flex" href="/playlists">Player playlists</Link>}
-            {scouting && isCoach && <button className="btn-ghost hidden lg:inline-flex" disabled={busy || !confirmed} onClick={makePlaylists}>Make player playlists</button>}
             {undoButton}
             {message}
           </div>
