@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
+  { href: "/", label: "Home", icon: "M4 11 12 4l8 7v9h-5.5v-5.5h-5V20H4z", match: (p: string) => p === "/" },
   { href: "/scouting", label: "Scout room", icon: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", match: (p: string) => p.startsWith("/scouting") || /^\/games\/(?!new)/.test(p) || p.startsWith("/playlists/scouting") },
   { href: "/playlists", label: "Playlists", icon: "M4 6h16M4 12h9M4 18h9M16 11.5v7l5-3.5z", match: (p: string) => p.startsWith("/playlists") && !p.startsWith("/playlists/scouting") },
 ];

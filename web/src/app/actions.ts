@@ -59,8 +59,8 @@ export async function deleteGame(formData: FormData) {
   redirect("/scouting");
 }
 
-/** Only ever back to a page of the scout room. */
-const roomPage = (v: FormDataEntryValue | null) => (/^\/scouting(\/[\w-]+(\?games=all)?)?$/.test(String(v)) ? String(v) : "/scouting");
+/** Only ever back to home or a page of the scout room. */
+const roomPage = (v: FormDataEntryValue | null) => (/^\/(scouting(\/[\w-]+(\?games=all)?)?)?$/.test(String(v)) ? String(v) : "/scouting");
 
 /** The day we play a team we scout. It takes the place of the one saved before. */
 export async function setNextGame(formData: FormData) {

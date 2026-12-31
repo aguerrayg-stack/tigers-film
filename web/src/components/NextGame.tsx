@@ -2,7 +2,7 @@ import { clearNextGame, setNextGame } from "@/app/actions";
 import { fmtDate } from "@/lib/season";
 import TodayInput from "./TodayInput";
 
-/** When we play this team. The scout room opens on the soonest one. */
+/** When we play this team. War Room opens on the soonest one. */
 export default function NextGame({ team, back, next }: { team: string; back: string; next?: { id: string; game_date: string; location: string | null } }) {
   return (
     <details className="room-next">
@@ -11,7 +11,7 @@ export default function NextGame({ team, back, next }: { team: string; back: str
         <form action={setNextGame}>
           <input type="hidden" name="opponent" value={team} /><input type="hidden" name="back" value={back} />
           {next && <input type="hidden" name="old" value={next.id} />}
-          <p className="mb-2">When we play {team}. The scout room opens on the soonest game.</p>
+          <p className="mb-2">When we play {team}. War Room opens on the soonest game.</p>
           <div className="flex gap-2">
             <TodayInput name="game_date" />
             <select name="location" aria-label="Where we play" className="input" defaultValue={next?.location ?? "home"}><option value="home">Home</option><option value="away">Away</option><option value="neutral">Neutral</option></select>

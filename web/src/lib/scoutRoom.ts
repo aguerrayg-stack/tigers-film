@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sameTeam, scoutHref, scoutedTeams, type Basket } from "./baskets";
-import { isScouting, isUpcoming, type ListedGame } from "./games";
+import { currentSeason, isScouting, isUpcoming, type ListedGame } from "./games";
 
 /** A team in the scout room: every game with film of them, and when we play them if that's coming up. */
 export type RoomTeam = { name: string; /** Newest first. */ games: ListedGame[]; next?: ListedGame };
@@ -26,6 +26,12 @@ export function roomTeams(games: ListedGame[], baskets: Basket[], season: string
   for (const t of teams) t.next = games.filter((g) => isUpcoming(g) && sameTeam(g.opponent, t.name)).at(-1);
   const rank = (t: RoomTeam) => (t.next ? 0 : t.games.some(isScouting) ? 1 : 2);
   return teams.filter((t) => t.games.some(isScouting) || shared.some((s) => sameTeam(s, t.name))).sort((a, b) => rank(a) - rank(b) || (a.next && b.next ? a.next.game_date.localeCompare(b.next.game_date) : b.games[0].game_date.localeCompare(a.games[0].game_date)));
+}
+
+/** This season's teams, or the last season's that had any. */
+export function latestTeams(games: ListedGame[], baskets: Basket[], shared: string[]): RoomTeam[] {
+  const seasons = [...new Set([currentSeason(games), ...games.map((g) => g.season)])];
+  return seasons.map((s) => roomTeams(games, baskets, s, shared)).find((t) => t.length > 0) ?? [];
 }
 
 /** Where a team opens: all its games together, when there are several. */

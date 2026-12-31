@@ -3,8 +3,8 @@ import { redirect } from "next/navigation";
 import { io } from "next/cache";
 import { getSession } from "@/lib/supabase/server";
 import { loadBaskets } from "@/lib/baskets";
-import { currentSeason, loadGames } from "@/lib/games";
-import { roomHref, roomTeams, sharedTeams } from "@/lib/scoutRoom";
+import { loadGames } from "@/lib/games";
+import { latestTeams, roomHref, sharedTeams } from "@/lib/scoutRoom";
 
 export const metadata = { title: "Scout room" };
 
@@ -14,8 +14,7 @@ export default async function Scouting() {
   if (!team) redirect("/");
   await io(); // who we play next depends on today's date
   const [games, baskets, shared] = await Promise.all([loadGames(supabase, team.id), loadBaskets(supabase, team.id), sharedTeams(supabase, team.id)]);
-  const seasons = [...new Set([currentSeason(games), ...games.map((g) => g.season)])];
-  const first = seasons.map((s) => roomTeams(games, baskets, s, shared)[0]).find(Boolean);
+  const [first] = latestTeams(games, baskets, shared);
   if (first) redirect(roomHref(first));
   return (
     <div className="mx-auto mt-10 max-w-md card text-center">
