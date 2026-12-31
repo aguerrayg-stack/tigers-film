@@ -33,6 +33,7 @@ from .picks import READER
 MODELS = Path(__file__).parent / "models"
 FPS, W, H = 30, 1920, 1080
 # The ball goes in this many seconds before a gym's scoreboard changes: at most, at least
+RIM_EVERY = 10  # frames between looks at where the court lines put the rim
 MAKE_S = (5.5, 0.4)
 POSE_TOP = 216  # nobody on the court is above this line, so the pose model skips it
 STRIPES = 24  # a referee's shirt changes this much from one pixel to the next; jerseys measured under 21
@@ -299,6 +300,25 @@ def _rims(finds: dict[int, list]) -> Callable[[int], list[float]] | None:
     def rim_at(f: int) -> list[float]:
         return [float(np.interp(f, rf, known[:, i])) for i in range(4)]
     return rim_at
+
+
+def only_real_rims(finds: dict[int, list], court_rims: dict[int, list[float]]) -> None:
+    """Take out rims that aren't where the court lines say the basket is: gyms have more along the sides."""
+    known = sorted(court_rims)
+    for f, bs in finds.items():
+        near = min(known, key=lambda k: abs(k - f), default=None)
+        if near is None or abs(near - f) > RIM_EVERY:
+            continue
+        rim = [float(np.interp(f, known, [court_rims[k][i] for k in known])) for i in range(4)]
+        wide = rim[2] - rim[0]
+        finds[f] = [b for b in bs if b[5] != RIM or
+                    (abs(b[0] + b[2] - rim[0] - rim[2]) / 2 < wide and abs(b[1] - rim[1]) < 1.2 * wide)]
+
+
+def add_court_rims(finds: dict[int, list], court_rims: dict[int, list[float]]) -> None:
+    """The court lines say where the rim is even when it blends into the wall."""
+    for f, rim in court_rims.items():
+        finds[f] = [b for b in finds.get(f, []) if b[5] != RIM] + [[*rim, 0.9, RIM]]
 
 
 def _ball_path(finds: dict[int, list], first: int, last: int) -> tuple[int, list] | None:
@@ -589,29 +609,29 @@ def read_basket(models: Models, film: Path, t_event: float, between: list[float]
     people: list[tuple[int, list[dict]]] = []
     crops: list[np.ndarray] = []
     tops: dict[int, np.ndarray] = {}
+    court_rims: dict[int, list[float]] = {}
     for i, im in enumerate(film_frames(film, start, hi - start + 0.8)):
         near = first - 40 <= i <= last + 2
         if near:
             finds[i] = models.ball_and_rim(im)
             if hoops and i % HOOP_EVERY == 0:
                 tops[i] = _shrink(im)
+            if court and court.ends and i % RIM_EVERY == 0 and (rim := court.rim(im)):
+                court_rims[i] = rim
         if i % 5 == 0 or (near and i % 5 == 2):
             people.append((i, [e for p in models.players(im) if (e := _describe(im, p, crops))]))
     out: dict = {"reader": READER, "t": t_event, "white": None, "dark": None}
+    only_real_rims(finds, court_rims)
     shot = _ball_path(finds, first, last)
+    if not shot and court_rims:
+        add_court_rims(finds, court_rims)
+        out["hoop_matched"] = len(court_rims)
+        shot = _ball_path(finds, first, last)
     if not shot and hoops:
         seen = {f: rim for f, top in tops.items() if (rim := match_hoop(top, hoops))}
         for f, rim in seen.items():
             finds[f] = [b for b in finds[f] if b[5] != RIM] + [rim]
         out["hoop_matched"] = len(seen)
-        shot = _ball_path(finds, first, last)
-    if not shot and court and court.ends:
-        # The court lines say where the rim is even when it blends into the wall
-        rims = {f: rim for f in range(max(0, first - 40), last + 3, 10)
-                if (im := still(film, start + f / FPS)) is not None and (rim := court.rim(im))}
-        for f, rim in rims.items():
-            finds[f] = [b for b in finds.get(f, []) if b[5] != RIM] + [[*rim, 0.9, RIM]]
-        out["hoop_matched"] = len(rims)
         shot = _ball_path(finds, first, last)
     if not shot:
         return out
