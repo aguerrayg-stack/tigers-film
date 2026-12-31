@@ -8,16 +8,16 @@ import { seasonFor } from "@/lib/season";
 import { FIELD_LABELS, STAT_FIELDS, guessColumnMap, parseCsv, sideTotals, toStatRows, type ParsedRow, type StatField, type TallyReport } from "@/lib/tally";
 import { dateFromFileName, gameFromMeta, saveBoxScore, saveHudlZones } from "@/lib/importTally";
 import { docFromHudlZones, isHudlZonesJson, readHudlShotPdf, type HudlShotDoc } from "@/lib/hudlShots";
-import { flipTallyGame, isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
+import { exactTeam, flipTallyGame, isTallyHistory, parseTallyHistory, sameTeam, type TallyHistoryGame } from "@/lib/tallyHistory";
 import { finalScore, isHudlMoments, parseHudlMoments, saveHudlMoments, type HudlMoments } from "@/lib/hudlMoments";
-import { saveHudlShots, saveTallyPlays, saveTallyShots } from "@/lib/importShots";
+import { saveHudlShots, saveTallyGame } from "@/lib/importShots";
 
 const OUR_NAMES = ["mercedes", "tigers"];
 
 /** A file we recognise but don't import yet; listed as skipped rather than as a problem. */
 class NotYet extends Error {}
 
-export type ExistingGame = { id: string; team_id: string; season: string; game_date: string; opponent: string; our_score: number | null; kind: string; has_tally: boolean };
+export type ExistingGame = { id: string; team_id: string; season: string; game_date: string; opponent: string; our_score: number | null; kind: string; other_team?: string | null; has_tally: boolean };
 
 /** Which team's stats a file holds. Hudl often exports one team per file. */
 type Teams = "both" | "us" | "opp";
@@ -36,19 +36,6 @@ const rowsOf = (i: Pick<Item, "rawRows" | "map" | "sideCol" | "teams">) => toSta
 // Columns a box score needs to be useful; the coach is asked to check the match when any is missing.
 const KEY_FIELDS: StatField[] = ["name", "pts", "fgm", "fg3m", "ftm"];
 
-const sameTeam = (a: string, b: string) => {
-  const n = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").replace(/[^a-z]/g, "");
-  const x = n(a), y = n(b);
-  if (!x || !y) return false;
-  if (x === y) return true;
-  // "Brownsville Jubilee" and "Jubilee-Brownsville": the same words in another order.
-  const words = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "").split(/[^a-z]+/).filter(Boolean).sort().join(" ");
-  if (words(a) && words(a) === words(b)) return true;
-  // "McAllen" matches "McAllen High", but a short code like "MCA" (Macedonia) must not match "McAllen".
-  const [short, long] = x.length < y.length ? [x, y] : [y, x];
-  return short.length >= 5 && long.startsWith(short);
-};
-
 /** Albert's file names: "La Feria 2026-11-21 - Hudl Mercedes athletes.csv" -> opponent and date. */
 function fromFileName(name: string) {
   const m = /^(.+?)\s+(\d{4}-\d{2}-\d{2})\s+-\s+/.exec(name);
@@ -60,7 +47,7 @@ function fromFileName(name: string) {
  * date is NOT matched automatically (it could be the other game of a tournament day, and its
  * box score would be replaced); the row offers it in the Game list instead.
  */
-function matchGame(all: ExistingGame[], date: string, opponent: string, scouting = false) {
+function matchGame(all: ExistingGame[], date: string, opponent: string, scouting = false, tally?: TallyHistoryGame) {
   // Scouting film is two other teams, so it never takes one of our games' files or the other way round.
   const games = all.filter((g) => (g.kind === "scouting") === scouting);
   if (!date) {
@@ -69,7 +56,16 @@ function matchGame(all: ExistingGame[], date: string, opponent: string, scouting
     return vs.length === 1 ? vs[0] : undefined;
   }
   const onDay = games.filter((g) => g.game_date === date);
-  return onDay.find((g) => sameTeam(g.opponent, opponent)) ?? (!opponent.trim() && onDay.length === 1 ? onDay[0] : undefined);
+  if (tally) {
+    // A Tally game replaces the shots and plays of the one it lands on, so a name that is only close isn't enough.
+    const same = onDay.filter((g) => exactTeam(g.opponent, opponent) && (!scouting || !g.other_team || exactTeam(g.other_team, tally.ourTeam)));
+    return same.length === 1 ? same[0] : undefined;
+  }
+  // The exact name first. When two games fit equally well, the coach picks one in the list.
+  const exact = onDay.filter((g) => exactTeam(g.opponent, opponent));
+  const fits = exact.length ? exact : onDay.filter((g) => sameTeam(g.opponent, opponent));
+  if (fits.length) return fits.length === 1 ? fits[0] : undefined;
+  return (!opponent.trim() && onDay.length === 1 ? onDay[0] : undefined);
 }
 
 /**
@@ -139,15 +135,15 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
             if (g.scouting) {
               // The Tally's own team is the one being scouted, which is the "opponent" here, unless the
               // game in the app is set up the other way round.
-              const asIs = matchGame(games, g.date, g.opponent, true);
+              const asIs = matchGame(games, g.date, g.opponent, true, g);
               const s = asIs ? g : flipTallyGame(g);
-              const hit = asIs ?? matchGame(games, s.date, s.opponent, true);
+              const hit = asIs ?? matchGame(games, s.date, s.opponent, true, s);
               next.push({ ...base, key, kind: "locs", locs: s, date: s.date, opponent: hit?.opponent ?? s.opponent, teams: "both", gameId: hit?.id ?? "new",
                 location: s.venue === "away" ? "away" : s.venue === "neutral" ? "neutral" : "home", status: hit ? "ready" : "skip",
                 note: `Scouting: ${s.opponent} vs ${s.ourTeam} · ${s.shots.length} spots${hit ? "" : " · skipped, press undo to add it as a scouting game"}` });
               continue;
             }
-            const hit = matchGame(games, g.date, g.opponent);
+            const hit = matchGame(games, g.date, g.opponent, false, g);
             const t = g.totals;
             const unloc = g.unlocated.us + g.unlocated.opp;
             next.push({ ...base, key, kind: "locs", locs: g, teams: "both", date: g.date, opponent: hit?.opponent ?? g.opponent,
@@ -232,6 +228,13 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           && o.date === it.date && sameTeam(o.opponent, it.opponent) && o.teams === it.teams);
         if (ath) { it.status = "skip"; it.note += ` · skipped: ${ath.file.name} has the same shots by player`; }
       }
+      // Two Tally games for the same game would each replace the other, so the coach says which one counts.
+      const target = (i: Item) => (i.gameId !== "new" ? i.gameId : `${i.date} ${i.opponent.toLowerCase()} ${!!i.locs?.scouting}`);
+      const ready = all.filter((i) => i.kind === "locs" && i.status === "ready");
+      for (const it of ready) {
+        if (ready.filter((o) => target(o) === target(it)).length < 2) continue;
+        it.status = "skip"; it.note += " · skipped: more than one Tally game fits this one, press undo on the right one";
+      }
       return all.sort((a, b) => a.date.localeCompare(b.date) || a.opponent.localeCompare(b.opponent));
     });
   }
@@ -246,7 +249,7 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
     const n = { ...i, ...patch };
     if (patch.map !== undefined || patch.teams !== undefined) n.rows = rowsOf(n);
     if (patch.date !== undefined || patch.opponent !== undefined) {
-      n.gameId = matchGame(games, n.date, n.opponent, !!n.locs?.scouting)?.id ?? "new";
+      n.gameId = matchGame(games, n.date, n.opponent, !!n.locs?.scouting, n.locs ?? undefined)?.id ?? "new";
       if (n.status === "error" && (n.rows.length || n.shots)) n.status = "ready";
     }
     return n;
@@ -263,7 +266,10 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
       update(it.key, { status: "saving" });
       try {
         let game = games.find((g) => g.id === it.gameId)
-          ?? games.find((g) => g.game_date === it.date && sameTeam(g.opponent, it.opponent) && (g.kind === "scouting") === !!it.locs?.scouting);
+          ?? matchGame(games, it.date, it.opponent, !!it.locs?.scouting, it.locs ?? undefined);
+        if (!game && games.filter((g) => g.game_date === it.date && (it.locs ? exactTeam : sameTeam)(g.opponent, it.opponent) && (g.kind === "scouting") === !!it.locs?.scouting).length > 1) {
+          throw new Error("More than one game that day fits. Pick the right one in the Game list, then press skip and undo.");
+        }
         if (it.kind === "makes") {
           if (!game) throw new Error("Add this game and link its film first, then pick the file again.");
           const n = await saveHudlMoments(supabase, game.id, game.team_id, it.makes!);
@@ -304,9 +310,8 @@ export default function BulkImport({ teamId, games, ourPlayerNames = [] }: { tea
           games.push(game);
         }
         if (it.kind === "locs") {
-          const n = await saveTallyShots(supabase, game!.id, it.locs!.shots);
-          const plays = await saveTallyPlays(supabase, game!.id, it.locs!.plays);
-          update(it.key, { status: "done", gameId: game!.id, note: `${n} shot spots and ${plays} plays saved` });
+          const { shots, plays } = await saveTallyGame(supabase, game!.id, it.locs!);
+          update(it.key, { status: "done", gameId: game!.id, note: `${shots} shot spots and ${plays} plays saved` });
           continue;
         }
         if (!game) {
