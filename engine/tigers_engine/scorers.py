@@ -656,9 +656,12 @@ def _court(models: Models, film: Path, times: list[float], hoops: list[dict] | G
                 found.append([*known[:4], max(0.5, known[4])])
         return found
 
+    def people(im: np.ndarray) -> list[tuple[float, float]]:
+        return [((p["b"][0] + p["b"][2]) / 2, p["b"][3]) for p in models.players(im)]
+
     try:
         some = times[:: max(1, -(-len(times) // 36))]
-        return learn_court([im for t in some if (im := still(film, max(0.0, t - 2.5))) is not None], rims, log)
+        return learn_court([im for t in some if (im := still(film, max(0.0, t - 2.5))) is not None], rims, log, people)
     except Exception as e:  # noqa: BLE001
         log(f"couldn't find the court lines: {e}")
         return None

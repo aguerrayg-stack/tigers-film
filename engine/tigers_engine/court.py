@@ -23,6 +23,9 @@ THREE_R, LANE, FT_LINE, BASELINE, SIDE = 19.75, 6.0, 13.75, -5.25, 25.0
 W, H = 1920, 1080
 FAR = 14.0  # pixels (of 960 wide): a court line this far from any line in the picture is just missing
 FITS = 3.0  # the right court scored 0.5 to 2.3 in five gyms, a wrong one 4.6 or more
+FITS_SURE = 4.3  # and this will do when the people in the picture also stand on it
+ON_IT = 0.6  # share of people on the court with the right basket, less when the crowd is in view; a side basket gave 0.2 to 0.35
+RIM_HUNCH = 0.08  # a faint rim is worth a try: a gym can have side baskets the model sees better than the real one
 MATCHES = 40  # points two pictures must share to be the same view
 TURNS = 8
 
@@ -101,16 +104,17 @@ def _score(courts: np.ndarray, near: np.ndarray, step: int = 1) -> np.ndarray:
     n, whole = counts.sum(1), p[:, 2].sum()
     main = p[:, 2] > 0.5
     tall = a[:, main, 1].max(1) - a[:, main, 1].min(1)
+    whole_ahead = front[:, main].all(1)  # a court folded through the camera puts every line on one spot
     out = np.where(n > 0.45 * whole, (miss * counts).sum(1) / np.maximum(n, 1), FAR)
     # Too much of it out of the picture, or seen edge-on so it is all one line
-    return out + 4 * np.maximum(0, 0.6 - n / whole) + np.where(tall < 260, FAR, 0)
+    return out + 4 * np.maximum(0, 0.6 - n / whole) + np.where((tall < 260) | ~whole_ahead, FAR, 0)
 
 
 # ---------- finding it ----------
 
 def _cameras(rng: np.random.Generator, n: int, rim: tuple[float, float, float], side: int) -> np.ndarray:
     """Made-up cameras up in the stands on the near side: where they are (x, y, height), zoom, lean."""
-    at = np.column_stack([side * rng.uniform(28, 95, n), rng.uniform(22, 62, n), rng.uniform(8, 45, n)])
+    at = np.column_stack([side * rng.uniform(28, 95, n), rng.uniform(22, 62, n), rng.uniform(6, 45, n)])
     zoom = np.linalg.norm(at - [0, 0, 10], axis=1) * rim[2] / 1.5 * rng.uniform(0.75, 1.25, n)
     return np.column_stack([at, zoom, rng.normal(0, 0.02, n)])
 
@@ -119,7 +123,7 @@ def _possible(c: np.ndarray, rim: tuple[float, float, float], side: int) -> np.n
     c = c.copy()
     c[:, 0] = side * np.clip(side * c[:, 0], 28, 95)
     c[:, 1] = np.clip(c[:, 1], 20, 64)
-    c[:, 2] = np.clip(c[:, 2], 9, 45)
+    c[:, 2] = np.clip(c[:, 2], 6, 45)
     zoom = np.linalg.norm(c[:, :3] - [0, 0, 10], axis=1) * rim[2] / 1.5  # a rim is 1.5 ft wide
     c[:, 3] = np.clip(c[:, 3], 0.72 * zoom, 1.3 * zoom)
     c[:, 4] = np.clip(c[:, 4], -0.06, 0.06)
@@ -168,17 +172,20 @@ def _search(near: np.ndarray, rim: tuple[float, float, float], side: int, n: int
         tries = _possible(np.vstack([best, tries]), rim, side)
         s = np.concatenate([_score(_courts(tries[i:i + 1000], rim), near, 3 if it < 6 else 2) for i in range(0, len(tries), 1000)])
         best = tries[np.argsort(s)[:40]]
-    return _snap(_courts(best[:1], rim)[0], near)
+    return min((_snap(c, near) for c in _courts(best[:40:8], rim)), key=lambda f: f[0])
 
 
 def _snap(court: np.ndarray, near: np.ndarray) -> tuple[float, np.ndarray]:
     """Slide the lane's corners a little until the lines sit on the lines. No lens is as simple as a made-up camera."""
     corners = np.float32([(-LANE, BASELINE), (LANE, BASELINE), (-LANE, FT_LINE), (LANE, FT_LINE)])
     now = cv2.perspectiveTransform(corners[None], court)[0].astype(float)
-    best = float(_score(court[None], near)[0])
+    start, best = now.copy(), float(_score(court[None], near)[0])
     rng, far = np.random.default_rng(1), 6.0
     for _ in range(40):
         tries = now + rng.normal(size=(250, 4, 2)) * far
+        tries = tries[np.abs(tries - start).max((1, 2)) < 45]  # a little: the camera already put it nearly right
+        if not len(tries):
+            break
         s = _score(np.array([cv2.getPerspectiveTransform(corners, np.float32(t)) for t in tries]), near)
         k = int(s.argmin())
         if s[k] < best:
@@ -295,9 +302,19 @@ def views_at(film_still: Callable[[int], np.ndarray | None], court: Court) -> Ca
     return view
 
 
+def _on_court(feet: np.ndarray, court: np.ndarray) -> float:
+    """The share of people standing on this end of the court, if `court` (feet to pixels) were right."""
+    if len(feet) < 20:
+        return 1.0
+    at = cv2.perspectiveTransform(feet[None].astype(np.float32), np.linalg.inv(court))[0]
+    return float(((np.abs(at[:, 0]) < SIDE + 1) & (at[:, 1] > BASELINE - 1) & (at[:, 1] < 42)).mean())
+
+
 def learn_court(stills: list[np.ndarray], rims: Callable[[np.ndarray], list[list[float]]],
-                log: Callable[[str], None] = lambda s: None) -> Court:
-    """Find the court from frames spread over the film. `rims` gives [x0, y0, x1, y1, confidence] of rims in a picture."""
+                log: Callable[[str], None] = lambda s: None,
+                people: Callable[[np.ndarray], list[tuple[float, float]]] | None = None) -> Court:
+    """Find the court from frames spread over the film. `rims` gives [x0, y0, x1, y1, confidence] of rims in a picture,
+    `people` where each person stands in it."""
     if len(stills) < 3:
         return Court([])
     skip = _painted_on(stills)
@@ -317,17 +334,28 @@ def learn_court(stills: list[np.ndarray], rims: Callable[[np.ndarray], list[list
             continue
         floor = _empty_floor([stills[i] for i in (seed, *group)], [np.eye(3), *(same[i][1] for i in group)])
         near, found = _line_map(floor), []
-        seen = sorted((r for im in (floor, stills[seed]) for r in rims(im) if r[4] > 0.2), key=lambda r: -r[4])
+        seen = sorted((r for im in (floor, stills[seed]) for r in rims(im) if r[4] > RIM_HUNCH), key=lambda r: -r[4])
         spots: list[tuple[float, float, float]] = []
         for x0, y0, x1, y1, *_ in seen:
             wide, tall = x1 - x0, y1 - y0
             spot = ((x0 + x1) / 2, y0 + (0.35 if tall > 0.6 * wide else 0.5) * tall, wide)  # with its net, or without
             if all(abs(spot[0] - s[0]) > 30 or abs(spot[1] - s[1]) > 30 for s in spots):
                 spots.append(spot)
-        for rim in spots[:3]:
+        if not spots:
+            continue
+        for rim in spots[:4]:
             found += [(*_search(near, rim, side), rim) for side in (-1, 1)]
-        fit, court, rim = min(found, key=lambda f: f[0], default=(FAR, None, None))
-        log(f"court: {len(group) + 1} frames of one end, {len(spots)} rims, fit {fit:.2f}")
-        if court is not None and fit <= FITS:
+        # Many gyms have baskets along the sides too, and the lines alone can fit one of those by luck.
+        # With the right basket, most of the people in the pictures stand on the court.
+        stood = [cv2.perspectiveTransform(np.float32([where]), move)[0] for i, move in
+                 ((seed, np.eye(3)), *((i, same[i][1]) for i in group[:12])) if people and (where := people(stills[i]))]
+        feet = np.vstack(stood) if stood else np.zeros((0, 2))
+        tried = sorted(((fit, _on_court(feet, court), court, rim) for fit, court, rim in found), key=lambda f: f[0])
+        log(f"court: {len(group) + 1} frames of one end, {len(spots)} rims, fits " + ", ".join(f"{f[0]:.1f} ({f[1]:.0%} on it)" for f in tried))
+        sure = [fit + 8 * max(0.0, ON_IT - on) for fit, on, *_ in tried]
+        best = int(np.argmin(sure))
+        rest = min(sure[:best] + sure[best + 1:])
+        if sure[best] <= (FITS_SURE if len(feet) >= 60 else FITS) and rest >= 1.25 * sure[best]:
+            fit, _, court, rim = tried[best]
             ends.append(End(_marks(floor, skip), np.linalg.inv(court), rim, fit))
     return Court(ends, skip)
