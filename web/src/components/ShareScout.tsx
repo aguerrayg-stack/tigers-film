@@ -1,17 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { TagRow } from "@/lib/playTags";
 import { codeOf, newShareToken } from "@/lib/shareCode";
 
 /** Coach: a link that opens this team's clips and the report shown to players without signing in. */
-export default function ShareScout({ teamId, opponent, season, tallyTags, eventIds }: {
+export default function ShareScout({ teamId, opponent, season, tallyTags, eventIds, inline = false }: {
+  /** Always open, with no button of its own. */ inline?: boolean;
   teamId: string; opponent: string; season: string; /** The Tally's own tags on this team's baskets, and all of those baskets. */ tallyTags: TagRow[]; eventIds: string[];
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(inline);
   const [link, setLink] = useState<{ id: string; token: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(inline);
   const [msg, setMsg] = useState<string | null>(null);
   const url = link ? `${location.origin}/s/${codeOf(link.token)}` : "";
   const fail = (e: { message: string; code?: string }) =>
@@ -32,6 +33,10 @@ export default function ShareScout({ teamId, opponent, season, tallyTags, eventI
     setOpen(!open); setMsg(null);
     if (open || link) return;
     setBusy(true);
+    await load();
+  }
+
+  async function load() {
     const { data, error } = await createClient().from("share_links").select("id, token").eq("team_id", teamId).eq("opponent", opponent).eq("season", season)
       .is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
     const tagError = data && !error ? await copyTallyTags() : null;
@@ -40,6 +45,9 @@ export default function ShareScout({ teamId, opponent, season, tallyTags, eventI
     setLink(data);
     if (tagError) tagsFailed(tagError);
   }
+
+  // Opened as its own page: look for a link once.
+  useEffect(() => { if (inline) void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function make() {
     setBusy(true); setMsg(null);
@@ -69,7 +77,7 @@ export default function ShareScout({ teamId, opponent, season, tallyTags, eventI
 
   return (
     <>
-      <button type="button" className="btn-ghost py-1.5" aria-expanded={open} onClick={show}>Share with players</button>
+      {!inline && <button type="button" className="btn-ghost py-1.5" aria-expanded={open} onClick={show}>Share with players</button>}
       {open && (
         <div className="order-last basis-full rounded-2xl bg-panel p-4">
           <p className="font-semibold">Players&apos; link</p>

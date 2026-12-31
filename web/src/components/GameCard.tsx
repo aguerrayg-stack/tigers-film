@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { saveScore } from "@/app/actions";
-import type { ScoutedTeam } from "@/lib/baskets";
 import { fmtDate } from "@/lib/season";
 import type { Still } from "@/lib/stills";
 import Thumb from "./Thumb";
@@ -54,33 +53,13 @@ export default function GameCard({ g, clips, toCheck, still }: { g: GameInfo; cl
   return (
     <div className={CARD}>
       <Picture still={still} empty={film ?? "No clips yet"}>
-        <span className={`absolute bottom-1 left-3.5 font-extrabold tabular-nums ${r ? `text-xl sm:text-2xl ${r.color}` : "text-white/60"}`}>{r?.text ?? "No score"}</span>
+        <span className={`absolute bottom-1 left-3.5 display ${r ? `text-3xl sm:text-4xl ${r.color}` : "text-xl text-white/60"}`}>{r?.text ?? "No score"}</span>
       </Picture>
       <div className="px-3.5 pt-1.5 pb-3">
-        <Link href={`/games/${g.id}`} className={`block text-[15px] leading-snug font-bold sm:text-base group-hover:text-accent ${COVER}`}>{gameName(g)}</Link>
+        <Link href={`/games/${g.id}`} className={`block leading-snug font-condensed font-bold text-lg sm:text-xl group-hover:text-accent ${COVER}`}>{gameName(g)}</Link>
         <p className="flex flex-wrap justify-between gap-x-2 text-[13px] text-white/60">
           <span className="truncate">{fmtDate(g.game_date)}{g.kind === "scrimmage" ? ", scrimmage" : ""}</span>
           {toCheck > 0 ? <span className="shrink-0 text-amber-300">{toCheck} to check</span> : <span className="shrink-0">{film ?? count(clips, "clip")}</span>}
-        </p>
-      </div>
-    </div>
-  );
-}
-
-/** Film of a team we scout. Opens the cards of their players in that game. */
-export function ScoutGameCard({ g, team, us, still }: { g: GameInfo; /** That team's players and baskets in this game. */ team?: ScoutedTeam; us: string; still?: Still }) {
-  const r = theirResult(g), film = FILM_LABEL[g.film_status], left = team?.toCheck.get(g.id) ?? 0;
-  return (
-    <div className={`${CARD} hover:!border-sky-300/60`}>
-      <Picture still={still} empty={film ?? "No clips yet"}>
-        {r && <span className="absolute bottom-1 left-3.5 text-lg font-extrabold sm:text-xl tabular-nums text-sky-200">{r}</span>}
-      </Picture>
-      <div className="px-3.5 pt-1.5 pb-3">
-        <Link href={`/scouting/${g.id}`} className={`block text-[15px] leading-snug font-bold sm:text-base group-hover:text-sky-200 ${COVER}`}>{g.opponent}</Link>
-        <p className="text-sm leading-snug text-white/80">vs {g.kind === "scouting" ? g.other_team || "other team" : us}</p>
-        <p className="mt-0.5 flex flex-wrap justify-between gap-x-2 text-[13px] text-white/60">
-          <span className="truncate">{fmtDate(g.game_date)}</span>
-          {left > 0 ? <span className="shrink-0 text-amber-300">{left} to check</span> : <span className="shrink-0">{film ?? count(team?.players.length ?? 0, "player")}</span>}
         </p>
       </div>
     </div>

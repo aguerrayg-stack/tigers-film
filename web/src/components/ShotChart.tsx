@@ -19,15 +19,15 @@ const BANDS = [
   { max: 0.5, fill: "#2c2a3a", ink: "#ffffff", label: "under 0.5" },
   { max: 0.8, fill: "#6b3c1c", ink: "#ffffff", label: "0.5 to 0.8" },
   { max: 1, fill: "#b35c14", ink: "#ffffff", label: "0.8 to 1.0" },
-  { max: Infinity, fill: "#ff8a1f", ink: "#070b14", label: "1.0 and up" },
+  { max: Infinity, fill: "#ff6b1f", ink: "#0b0b0d", label: "1.0 and up" },
 ];
 /** Points from a zone, as a share of the zone with the most. */
 const HEAT = [
-  { over: 0.66, fill: "#ff8a1f", ink: "#070b14", label: "Most points" },
+  { over: 0.66, fill: "#ff6b1f", ink: "#0b0b0d", label: "Most points" },
   { over: 0.33, fill: "#b35c14", ink: "#ffffff", label: "Some" },
   { over: 0, fill: "#6b3c1c", ink: "#ffffff", label: "A few" },
 ];
-const EMPTY = { fill: "#131c30", ink: "rgba(255,255,255,0.5)" };
+const EMPTY = { fill: "#1a1a1f", ink: "rgba(255,255,255,0.5)" };
 const band = (x: MA | undefined, points: number) => {
   const p = x ? pps(x, points) : null;
   return p == null ? EMPTY : BANDS.find((b) => p < b.max)!;

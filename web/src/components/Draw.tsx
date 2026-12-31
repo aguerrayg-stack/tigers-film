@@ -7,7 +7,7 @@ type Tool = "circle" | "arrow" | "pen";
 export type Mark = { tool: Tool; color: string; pts: Pt[] };
 
 const TOOLS: [Tool, string][] = [["circle", "Circle"], ["arrow", "Arrow"], ["pen", "Pen"]];
-const COLORS: [string, string][] = [["#ff8a1f", "Orange"], ["#ffffff", "White"], ["#38bdf8", "Blue"]];
+const COLORS: [string, string][] = [["#ff6b1f", "Orange"], ["#ffffff", "White"], ["#38bdf8", "Blue"]];
 
 /**
  * Drawing on a paused frame. The picture is measured in the film's own pixels and fitted the same

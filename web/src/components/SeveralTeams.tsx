@@ -16,12 +16,12 @@ export default function SeveralTeams({ teams }: { teams: { code: string; team: S
       <ul className="grid gap-4 sm:grid-cols-2">
         {teams.map(({ code, team: t, hasReport, still }) => (
           <li key={code}>
-            <div className={`${CARD} hover:!border-sky-300/60`}>
+            <div className={CARD}>
               <Picture still={still} empty="No clips yet">
-                <span className="absolute bottom-1 left-4 text-2xl font-extrabold tabular-nums text-sky-200 sm:text-3xl">{makes(t.baskets).points} points</span>
+                <span className="absolute bottom-1 left-4 display text-4xl">{makes(t.baskets).points} points</span>
               </Picture>
               <div className="flex flex-1 flex-col px-4 pt-2 pb-4">
-                <Link href={`/s/${code}`} className={`block text-xl leading-snug font-bold group-hover:text-sky-200 ${COVER}`}>{t.name}</Link>
+                <Link href={`/s/${code}`} className={`block font-condensed text-2xl leading-snug font-bold group-hover:text-accent ${COVER}`}>{t.name}</Link>
                 <p className="flex flex-wrap justify-between gap-x-2 text-sm text-white/60">
                   <span>{t.games.length > 1 ? `${t.games.length} games on film` : fmtDate(t.baskets[0].games.game_date)}</span>
                   <span>{count(t.players.length, "player")}, {count(oncePerFoul(t.baskets, (e) => e).clips.length, "clip")}</span>
