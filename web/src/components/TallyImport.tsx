@@ -9,7 +9,7 @@ import {
 } from "@/lib/tally";
 import type { Game } from "@/lib/types";
 import { saveBoxScore } from "@/lib/importTally";
-import { saveTallyPlays, saveTallyShots } from "@/lib/importShots";
+import { saveTallyGame } from "@/lib/importShots";
 import { historyGameFor, isTallyHistory, parseTallyHistory, type TallyHistoryGame } from "@/lib/tallyHistory";
 import { fmtDate } from "@/lib/season";
 
@@ -40,9 +40,7 @@ export default function TallyImport({ game, imports, isCoach }: {
       if (file.name.toLowerCase().endsWith(".json") || text.trimStart().startsWith("{") || text.trimStart().startsWith("[")) {
         const json = JSON.parse(text);
         if (isTallyHistory(json)) {
-          const all = parseTallyHistory(json, OUR_NAMES), hit = historyGameFor(all, game);
-          if (!hit) throw new Error(`none of its ${all.length} game${all.length === 1 ? "" : "s"} is ${usName} vs ${game.opponent} on ${fmtDate(game.game_date)}.`);
-          setLoaded({ kind: "history", file, game: hit });
+          setLoaded({ kind: "history", file, game: historyGameFor(parseTallyHistory(json, OUR_NAMES), game) });
           return;
         }
         const { name, cuts } = parseCoachCuts(text);
@@ -108,9 +106,7 @@ export default function TallyImport({ game, imports, isCoach }: {
   }
 
   async function saveHistory(h: History) {
-    const supabase = createClient();
-    const shots = await saveTallyShots(supabase, game.id, h.game.shots);
-    const plays = await saveTallyPlays(supabase, game.id, h.game.plays);
+    const { shots, plays } = await saveTallyGame(createClient(), game.id, h.game);
     return `Imported ${shots} shot spots and ${plays} plays.`;
   }
 
