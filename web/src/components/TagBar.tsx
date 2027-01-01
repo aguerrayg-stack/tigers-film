@@ -5,6 +5,8 @@ import { buttonFor, CUSTOM_MAX, labelOn, PLAY_TAGS, TAG_ROWS, tagInfo, tagNamed,
 import type { ClipEvent } from "@/lib/types";
 
 const YOURS_SHOWN = 6;
+/** Number keys for the coach's own most-used tags. 1 and 2 are the finishes. */
+const YOURS_KEYS = "34567890";
 
 /** Play-type buttons for the clip that's showing. Each has a keyboard letter so a coach can tag while watching. */
 export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext }: {
@@ -14,7 +16,8 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
   for (const t of tags) if (by.get(buttonFor(t.tag)) !== "coach") by.set(buttonFor(t.tag), t.by);
   const [name, setName] = useState<string | null>(null);
   const [more, setMore] = useState(false);
-  const offered = [...PLAY_TAGS, ...custom.map(tagInfo)].filter((t) => by.has(t.tag) || !t.old);
+  const keyed = custom.map(tagInfo).filter((t) => !t.old).map((t, i) => ({ ...t, key: YOURS_KEYS[i] ?? "" }));
+  const offered = [...PLAY_TAGS, ...keyed, ...custom.map(tagInfo).filter((t) => t.old)].filter((t) => by.has(t.tag) || !t.old);
 
   useEffect(() => {
     if (!isCoach) return;
@@ -23,7 +26,7 @@ export default function TagBar({ event, tags, custom, isCoach, onToggle, onNext 
       if ((e.target as HTMLElement | null)?.closest?.("input, textarea, select")) return;
       const k = e.key.toLowerCase();
       if (k === "n" && onNext) return onNext();
-      const hit = offered.find((t) => t.key === k);
+      const hit = offered.find((t) => t.key && t.key === k);
       if (hit) onToggle(hit.tag);
     };
     window.addEventListener("keydown", onKey);
