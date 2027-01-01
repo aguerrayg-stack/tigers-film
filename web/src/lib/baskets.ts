@@ -23,9 +23,6 @@ export async function loadBaskets(supabase: SupabaseClient, teamId: string, jers
   return out.filter((e) => !e.extra?.rejected);
 }
 
-/** Is this one of our players' confirmed baskets? Scouting film is other teams' players, so it never counts. */
-export const isOurs = (e: Basket) => e.side === "us" && !!e.confirmed_at && !!e.jersey_read && e.games.kind !== "scouting";
-
 /** Points and makes in some baskets. An and-one is a two and a free throw. */
 export function makes(list: Basket[]) {
   const n = { points: 0, twos: 0, threes: 0, fts: 0 };
@@ -39,29 +36,9 @@ export function makes(list: Basket[]) {
   return n;
 }
 
-/** Our players' points a game from the box scores, by jersey number. */
-export async function pointsPerGame(supabase: SupabaseClient, teamId: string, season: string) {
-  const { data } = await supabase.from("player_game_stats").select("jersey_number, pts, games!inner(team_id, season, kind)")
-    .eq("games.team_id", teamId).eq("games.season", season).neq("games.kind", "scouting").eq("side", "us").eq("is_team_total", false).not("jersey_number", "is", null);
-  const sums = new Map<string, { pts: number; n: number }>();
-  for (const l of data ?? []) {
-    const s = sums.get(l.jersey_number) ?? { pts: 0, n: 0 };
-    sums.set(l.jersey_number, { pts: s.pts + (l.pts ?? 0), n: s.n + 1 });
-  }
-  return new Map([...sums].map(([j, s]) => [j, s.pts / s.n]));
-}
-
 /** Newest game first, then film order. */
 export const byGameThenTime = (a: Basket, b: Basket) =>
   b.games.game_date.localeCompare(a.games.game_date) || a.game_id.localeCompare(b.game_id) || a.t_start_s - b.t_start_s;
-
-/**
- * Our players with baskets on film, most baskets first. Grouped by jersey number, because the
- * same player can be "Pep" in one Tally and "Jayden Pimentel" in the next.
- */
-export function playersOf(baskets: Basket[], roster: Map<string, string>): PlayerBaskets[] {
-  return byJersey(baskets.filter(isOurs), roster);
-}
 
 const assistsBy = (jersey: string, baskets: Basket[]) => baskets.filter((e) => passer(e)?.jersey === jersey).length;
 
@@ -142,10 +119,4 @@ function nameOn(list: Basket[]) {
     if (name) return name;
   }
   return "";
-}
-
-/** Our roster names by jersey number for a season. */
-export async function rosterNames(supabase: SupabaseClient, teamId: string, season: string) {
-  const { data } = await supabase.from("players").select("jersey_number, name").eq("team_id", teamId).eq("season", season).eq("is_opponent", false);
-  return new Map((data ?? []).map((p) => [p.jersey_number as string, p.name as string]));
 }

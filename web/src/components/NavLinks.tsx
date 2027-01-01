@@ -4,8 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
-  { href: "/scouting", label: "Scout room", icon: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", match: (p: string) => p.startsWith("/scouting") || p.startsWith("/playlists/scouting") },
-  { href: "/games", label: "Our team", icon: "M12 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM5 20c0-8 14-8 14 0", match: (p: string) => /^\/(games|shots|roster)(\/|$)/.test(p) && p !== "/games/new" },
+  { href: "/", label: "Home", icon: "M4 11 12 4l8 7v9h-5.5v-5.5h-5V20H4z", match: (p: string) => p === "/" },
+  { href: "/scouting", label: "Scout room", icon: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20", match: (p: string) => p.startsWith("/scouting") || /^\/games\/(?!new)/.test(p) || p.startsWith("/playlists/scouting") },
   { href: "/playlists", label: "Playlists", icon: "M4 6h16M4 12h9M4 18h9M16 11.5v7l5-3.5z", match: (p: string) => p.startsWith("/playlists") && !p.startsWith("/playlists/scouting") },
 ];
 
@@ -44,13 +44,12 @@ export function TabBar() {
   );
 }
 
-/** Always in reach, whatever page is open. Film of a scouted team is the usual kind to add, except from our own team's pages. */
+/** Always in reach, whatever page is open. */
 export function AddButtons() {
-  const ours = LINKS[1].match(usePathname());
   return (
     <span className="flex shrink-0 gap-2.5 sm:gap-4">
       <Link href="/import" className="btn-top">Import Tally</Link>
-      <Link href={ours ? "/games/new" : "/games/new?kind=scouting"} className="btn-top">Add film</Link>
+      <Link href="/games/new" className="btn-top">Add film</Link>
     </span>
   );
 }

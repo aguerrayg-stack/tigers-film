@@ -131,6 +131,11 @@ body:has([data-room]:not([style*="display: none"])) .site-head nav { max-width: 
 .room-side h1 { font-size: 3.9rem; line-height: 0.86; }
 .room-side h1.long { font-size: 2.8rem; }
 .room-when { margin-top: 0.4rem; font-size: 1.2rem; color: rgb(255 255 255 / 0.85); }
+.room-next { position: relative; display: inline-block; font-size: 1.05rem; }
+.room-next summary { cursor: pointer; padding: 0.3rem 0; color: rgb(255 255 255 / 0.7); text-decoration: underline; text-underline-offset: 4px; list-style: none; }
+.room-next summary::-webkit-details-marker { display: none; }
+.room-next summary:hover { color: #fff; }
+.room-next > div { position: absolute; z-index: 5; left: 0; top: 100%; width: 20.5rem; max-width: calc(100vw - 2rem); padding: 1rem; background: #1f1f25; box-shadow: 0 12px 40px #000a; }
 .room-menu { display: flex; flex-wrap: wrap; gap: 0.45rem 0.38rem; margin-top: 0.75rem; }
 .room-menu a { position: relative; isolation: isolate; padding: 0.75rem 0.46rem; font-size: 1.02rem; line-height: 1; color: rgb(255 255 255 / 0.8); }
 .room-menu a::before { content: ""; position: absolute; inset: 0; z-index: -1; transform: skewX(-10deg); background: rgb(255 255 255 / 0.1); }
@@ -225,3 +230,41 @@ h1 + .muted { margin-top: 0.35rem; }
 .link-film::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, rgb(11 11 13 / 0.92) 25%, rgb(11 11 13 / 0.3)); }
 .link-head::after { content: ""; position: absolute; z-index: -1; top: -1rem; bottom: -1rem; right: -3.5rem; width: 6rem; background: #d64c08; transform: skewX(-12deg); }
 @media (min-width: 64rem) { .link-head { padding: 2.25rem 2.5rem 2rem; } .link-head::after { width: 15rem; } }
+
+/* Home is the main menu: the next opponent big on its film, what is left to do on the right, the other teams below. */
+.home-next { position: relative; z-index: 1; isolation: isolate; display: flex; flex-direction: column; min-width: 0; min-height: 25rem; margin: -0.75rem -1rem 0; padding: 1.25rem 1rem 1.5rem; }
+.home-next .room-next > div { top: auto; bottom: 100%; }
+.home-pic { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
+.home-pic video { filter: saturate(0.85) brightness(0.8); }
+.home-pic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #0b0b0d 2%, rgb(11 11 13 / 0.78) 45%, rgb(11 11 13 / 0.15) 85%); }
+.home-tag { margin-top: auto; padding-left: 0.3rem; }
+.home-tag span { position: relative; isolation: isolate; display: inline-block; padding: 0.2rem 0.75rem; font-size: 1.25rem; font-weight: 700; }
+.home-tag span::before { content: ""; position: absolute; inset: 0; z-index: -1; background: #d64c08; transform: skewX(-10deg); }
+.home-next h1 { margin-top: 0.7rem; font-size: 5.2rem; line-height: 0.86; }
+.home-next h1.long { font-size: 3.5rem; }
+.home-go { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.1rem; margin-top: 0.9rem; padding-left: 0.4rem; }
+.home-go .room-go { margin: 0; padding: 0.75rem 1.6rem; font-size: 1.75rem; }
+.home-side { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; }
+.home-side h2 { font-size: 2.2rem; }
+.home-side li a { display: flex; align-items: center; gap: 0.8rem; min-height: 2.9rem; padding: 0.3rem 0; border-top: 1px solid rgb(255 255 255 / 0.3); font-size: 1.2rem; line-height: 1.1; }
+.home-side li a > :nth-last-child(2) { flex: 1; min-width: 0; }
+.home-side li a:hover { background: rgb(255 255 255 / 0.12); }
+.home-side li a:focus-visible { outline: 3px solid #fff; }
+.home-tagfilm { background: #d64c08; padding: 1rem 1.25rem 0.6rem; }
+.home-tagfilm h2 b { font-size: 3.6rem; }
+.home-tagfilm ul, .home-top ul { margin-top: 0.6rem; }
+.home-tagfilm li b { font-size: 1.5rem; }
+.home-top { padding-inline: 1.25rem; }
+.home-top li a { border-color: rgb(255 255 255 / 0.16); }
+.home-top li a > .display { width: 2.6rem; font-size: 2.2rem; color: var(--accent); }
+.home-pts { color: rgb(255 255 255 / 0.7); }
+.home-pts b { margin-right: 0.15rem; font-size: 1.8rem; color: #fff; }
+@media (min-width: 64rem) {
+  .room-home { grid-template-columns: minmax(0, 1fr) 24rem; padding-top: 0; }
+  .home-next { margin: 0 0 0 -2.75rem; padding: 2rem 2.75rem 1.75rem; }
+  .home-pic { right: 2rem; }
+  .home-pic { clip-path: polygon(0 0, 100% 0, calc(100% - 6rem) 100%, 0 100%); }
+  .home-next h1 { font-size: 9.5rem; }
+  .home-next h1.long { font-size: 6.2rem; }
+  .home-side { padding-top: 1.5rem; }
+}

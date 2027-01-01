@@ -81,7 +81,7 @@ Import this repo in Vercel with root directory `web` and these environment varia
 NEXT_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 ```
-Sign up, create the team, and copy the Team ID from the Roster page.
+Sign up, create the team, and copy the Team ID from the bottom of any film's Setup page.
 
 ### 3. Mac engine
 ```

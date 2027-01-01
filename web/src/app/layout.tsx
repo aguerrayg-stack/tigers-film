@@ -51,7 +51,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <nav className="shell mx-auto flex items-center gap-x-3 px-4 py-3">
             <Suspense fallback={<Wordmark />}>
               <AppOnly onLink={<Wordmark />}>
-                <Link href="/" className="mr-3 shrink-0" aria-label="War Room, open the scout room"><Wordmark /></Link>
+                <Link href="/" className="mr-3 shrink-0" aria-label="War Room, home"><Wordmark /></Link>
                 <Suspense><Nav /></Suspense>
               </AppOnly>
             </Suspense>
