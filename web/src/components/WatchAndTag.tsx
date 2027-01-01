@@ -2,6 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 
+/** The scorer's box stays at the top of the big view's column while the tags scroll under it. */
+export const PINNED = "group-data-[big]:border-b group-data-[big]:border-line group-data-[big]:bg-background group-data-[big]:pb-3 group-data-[big]:lg:sticky group-data-[big]:lg:-top-3 group-data-[big]:lg:z-10 group-data-[big]:lg:-mt-3 group-data-[big]:lg:pt-3";
+
 /**
  * The clip with its tags and scorer. In the page the choices of clips are there too; in the big view the
  * film fills the screen with just the tags and the scorer beside it, so a coach never has to leave the film to tag.
@@ -54,6 +57,8 @@ export default function WatchAndTag({ film, children, position, onPrev, onNext, 
   // Same elements in both views, so the film keeps playing when the view changes.
   return (
     <div ref={box} data-big={big || undefined} data-side={!big || undefined}
+      // A tapped button lets go of the keyboard, so Enter finishes the clip instead of pressing it again.
+      onClick={(e) => { if (e.detail > 0) (e.target as HTMLElement).closest?.("button")?.blur(); }}
       className={big ? "group fixed inset-0 z-50 flex flex-col bg-background lg:flex-row"
         : `group flex flex-col ${tagging ? "lg:grid lg:grid-cols-[minmax(0,1fr)_24.5rem] lg:gap-4" : ""}`}>
       <div className={big ? "flex shrink-0 flex-col justify-center gap-2 p-2 lg:min-w-0 lg:flex-1 lg:gap-1.5" : "min-w-0 space-y-3"}>

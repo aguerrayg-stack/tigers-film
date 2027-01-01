@@ -225,7 +225,7 @@ export default function MissedShots({ game, events, stats, job, ourName, isCoach
         </>}>
         {current ? (
           <div className="flex flex-col gap-2 rounded-xl bg-panel p-3 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
-            <div className="space-y-2 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
+            <div className="space-y-2 group-data-[big]:border-b group-data-[big]:border-line group-data-[big]:pb-3">
             <p className="text-[13px] text-white/60">
               <span className="text-base font-bold tracking-tight text-white">{current.extra?.scorer_label ?? sideName(current)}, {what(current)}</span>{" "}
               <span className="whitespace-nowrap">{at + 1} of {shown.length} · {quarter(current)}{current.game_clock && ` ${current.game_clock}`} · {fmtTime(current.t_event_s ?? current.t_start_s)}</span>

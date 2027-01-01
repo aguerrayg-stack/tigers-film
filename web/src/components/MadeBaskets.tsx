@@ -18,7 +18,7 @@ import { zoneOf } from "@/lib/shots";
 import AssistPicker from "./AssistPicker";
 import ZonePicker, { zoneChange, zoneFromFilm, zoneOfClip } from "./ZonePicker";
 import ClipPlayer from "./ClipPlayer";
-import WatchAndTag from "./WatchAndTag";
+import WatchAndTag, { PINNED } from "./WatchAndTag";
 import BasketStrip from "./BasketStrip";
 import TagBar from "./TagBar";
 import Watch, { canWatch } from "./Watch";
@@ -46,6 +46,7 @@ const PLAY_WORD: Record<Play, (pts: number | null) => string> = {
 
 const SOURCE: Record<ScorerMatch["by"], string> = { tally: "Tiger Tally", both: "Tiger Tally", scoreboard: "Scoreboard", film: "Film", hudl: "Hudl" };
 
+const ENTER = <kbd className="hidden font-mono text-[10px] text-black/60 sm:inline">Enter</kbd>;
 const NO_PLAYS: TallyEventRow[] = [];
 const NO_ROSTER: OppPlayer[] = [];
 const NO_TAGS: TagRow[] = [];
@@ -172,10 +173,16 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
   }, [isCoach, plays.length, allEvents, running, fillRound, busy]);
 
   function nextAfter(id: string) {
-    // Stay in the list the coach is working through.
-    const todo = shown.filter((e) => !e.confirmed_at && e.id !== id);
-    const i = shown.findIndex((e) => e.id === id);
-    return todo.find((e) => shown.indexOf(e) > i) ?? todo[0] ?? null;
+    // Stay in the list the coach is working through. The next clip is one that still needs a scorer or a play type.
+    const open = (e: ClipEvent) => !e.confirmed_at && e.id !== id;
+    const after = shown.slice(shown.findIndex((e) => e.id === id) + 1);
+    return after.find((e) => open(e) || (e.type !== "ft_made" && !tagged.has(e.id))) ?? shown.find(open) ?? null;
+  }
+
+  /** Enter on a clip whose scorer is known. */
+  function done() {
+    const to = (current && nextAfter(current.id)) ?? shown[at + 1];
+    if (to) setSel(to.id); else setMsg("That was the last clip in this list.");
   }
 
   async function findMakes() {
@@ -458,15 +465,19 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
         </>}>
         {current ? (
           <div className="flex flex-col gap-3 rounded-xl bg-panel p-3.5 group-data-[big]:gap-4 group-data-[big]:bg-transparent group-data-[big]:p-0">
-<div className="space-y-3 group-data-[big]:order-last group-data-[big]:rounded-lg group-data-[big]:border group-data-[big]:border-line group-data-[big]:p-3">
+<div className={`space-y-3 ${PINNED}`}>
             <Confirm key={current.id} e={current} scorers={scorers} left={left} pick={pick} setPick={setPick} position={`Basket ${at + 1} of ${shown.length}`}
-              sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onPutBack={putBack}
+              sideName={sideName(current)} scoreAfter={scoreAfter(current)} isCoach={isCoach} busy={busy} onConfirm={confirm} onUndo={undo} onDelete={notABasket} onEarlier={earlier} onSplit={split} onDone={done} onPutBack={putBack}
               tally={matches.get(current.id) ?? null} tallyScorer={(m) => scorerFor(m)}
               seen={numbersSeen(events, current.side)} tallyAssist={tallyAssists.get(current.id)} onAssist={(assist) => setDetail(current, { extra: { assist } })}
               zoneHint={spotZone(matches.get(current.id))} onZone={(z) => setDetail(current, zoneChange(z))} />
+              {(msg || last?.kind === "confirm") && <div className="hidden space-y-2 group-data-[big]:block [&>button]:py-1 [&>button]:text-sm">{message}{last?.kind === "confirm" && undoButton}</div>}
             </div>
             {!current.extra?.rejected && (
               <TagBar event={current} tags={tags.get(current.id) ?? []} custom={custom} isCoach={isCoach} onToggle={(t) => { setSel(current.id); void toggle(current.id, t); }} onNext={next} />
+            )}
+            {isCoach && !current.confirmed_at && !current.extra?.rejected && (
+              <div className="hidden flex-wrap gap-2 text-xs group-data-[big]:flex"><Fixes e={current} busy={busy} onEarlier={earlier} onDelete={notABasket} /></div>
             )}
             {tagError && <p role="alert" className="text-sm text-amber-200">{tagError}</p>}
           </div>
@@ -476,7 +487,6 @@ export default function MadeBaskets({ game, events: saved, stats, job, readJob =
             {filter === "todo" && <button className="btn-ghost" onClick={() => show(scouting ? "opp" : "us")}>Show {scouting ? game.opponent : ourName}&apos;s baskets</button>}
           </div>
         )}
-        <div className="hidden space-y-2 group-data-[big]:block">{last?.kind === "confirm" && undoButton}{message}</div>
       </WatchAndTag>
     </section>
   );
@@ -494,12 +504,22 @@ function numbersSeen(events: ClipEvent[], side: ClipEvent["side"]): Scorer[] {
   });
 }
 
-function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onPutBack, tally, tallyScorer, position, seen, tallyAssist, onAssist, zoneHint, onZone }: {
+/** For a clip that is wrong. Rare, so the big view keeps these under the tags. */
+function Fixes({ e, busy, onEarlier, onDelete }: { e: ClipEvent; busy: boolean; onEarlier: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void }) {
+  return (
+    <>
+      <button className="btn-ghost" disabled={busy || e.clip_status !== "ready"} title="The basket happened before this clip starts" onClick={() => onEarlier(e)}><span className="group-data-[big]:lg:hidden">Basket is earlier: start</span><span className="hidden group-data-[big]:lg:inline">Start</span> 15 s sooner</button>
+      <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
+    </>
+  );
+}
+
+function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoach, busy, onConfirm, onUndo, onDelete, onEarlier, onSplit, onDone, onPutBack, tally, tallyScorer, position, seen, tallyAssist, onAssist, zoneHint, onZone }: {
   e: ClipEvent; scorers: Scorer[]; left: ReturnType<typeof remaining>; pick: Record<string, string>;
   setPick: (p: Record<string, string>) => void; sideName: string; scoreAfter: string; isCoach: boolean; busy: boolean;
   onConfirm: (e: ClipEvent, s: Scorer | undefined, play: Play) => void;
   onUndo: (e: ClipEvent) => void; onDelete: (e: ClipEvent) => void; onEarlier: (e: ClipEvent) => void;
-  onSplit: (e: ClipEvent, first: number) => void; onPutBack: (e: ClipEvent) => void;
+  onSplit: (e: ClipEvent, first: number) => void; /** This clip needs nothing more: on to the next one that does. */ onDone: () => void; onPutBack: (e: ClipEvent) => void;
   tally: ScorerMatch | null; tallyScorer: (m: ScorerMatch) => Scorer; /** Where this basket is in the list. */ position: string;
   /** This team's players named on other clips, for a team with no roster. */ seen: Scorer[]; tallyAssist?: string; onAssist: (a: Assist | undefined) => void; zoneHint: ZoneId | null; onZone: (z: ZoneId | null) => void;
 }) {
@@ -535,6 +555,19 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
     if (!r) return "";
     return e.points === 3 ? `${r.fg3} threes left` : e.points === 1 ? `${r.ft} FT left` : `${r.fg2} twos left`;
   };
+
+  // Enter finishes the clip: it confirms the scorer if that is still open, and goes on.
+  useEffect(() => {
+    if (!isCoach) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key !== "Enter" || ev.metaKey || ev.ctrlKey || ev.altKey || ev.repeat || ev.defaultPrevented || busy) return;
+      if ((ev.target as HTMLElement | null)?.closest?.("input, textarea, select, button, a, [role=button]")) return;
+      ev.preventDefault();
+      if (e.confirmed_at || e.extra?.rejected) onDone(); else onConfirm(e, chosen, play);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   return (
     <div className="space-y-2">
@@ -578,7 +611,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
       {!e.extra?.rejected && !e.confirmed_at && isCoach ? (
         <div className="space-y-2">
           <div className="flex gap-2 group-data-[big]:lg:flex-wrap">
-            <select className="input group-data-[big]:lg:basis-full" value={chosenKey} onChange={(ev) => setPick({ ...pick, [e.id]: ev.target.value })}>
+            <select className="input group-data-[big]:lg:basis-full" value={chosenKey} onChange={(ev) => { setPick({ ...pick, [e.id]: ev.target.value }); ev.target.blur(); }}>
               <option value="">Who scored?</option>
               {fromTally && (
                 <optgroup label={`${SOURCE[tally?.by ?? "tally"]} says`}>
@@ -601,7 +634,7 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
                 value={num} onChange={(ev) => setNum(ev.target.value.replace(/\D/g, ""))}
                 onKeyDown={(ev) => { if (ev.key === "Enter" && typed && !busy) onConfirm(e, typed, play); }} />
             )}
-            <button className="btn" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen, play)}>Confirm{typed ? ` ${typed.label}` : ""}</button>
+            <button className="btn group-data-[big]:lg:flex-1" disabled={busy || !chosen} onClick={() => onConfirm(e, chosen, play)}>Confirm{typed ? ` ${typed.label}` : ""} {ENTER}</button>
           </div>
           {zone}{assist}
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -610,11 +643,15 @@ function Confirm({ e, scorers, left, pick, setPick, sideName, scoreAfter, isCoac
                 {plays.map((p) => <option key={p.play} value={p.play}>{p.label}</option>)}
               </select>
             )}
-            <button className="btn-ghost" disabled={busy || e.clip_status !== "ready"} title="The basket happened before this clip starts" onClick={() => onEarlier(e)}><span className="group-data-[big]:lg:hidden">Basket is earlier: start</span><span className="hidden group-data-[big]:lg:inline">Start</span> 15 s sooner</button>
-            <button className="btn-ghost" disabled={busy} onClick={() => onDelete(e)}>Not a basket</button>
+            <span className="contents group-data-[big]:hidden"><Fixes e={e} busy={busy} onEarlier={onEarlier} onDelete={onDelete} /></span>
           </div>
         </div>
-      ) : <>{zone}{assist}</>}
+      ) : (
+        <>
+          {zone}{assist}
+          {isCoach && <button type="button" className="btn hidden w-full group-data-[big]:lg:block" onClick={onDone}>Done, next {ENTER}</button>}
+        </>
+      )}
       {!isCoach && assistText(e) && <p className="text-sm text-white/75">{assistText(e)}</p>}
     </div>
   );

@@ -36,7 +36,7 @@ export default function AssistPicker({ side, players, value, tally, onPick }: {
           onKeyDown={(e) => {
             if (e.key !== "Enter" || !num) return;
             const s = list.find((x) => x.jersey === num) ?? scorerByNumber(side, num);
-            onPick({ jersey: num, label: s.label }); setNum("");
+            onPick({ jersey: num, label: s.label }); setNum(""); e.currentTarget.blur();
           }} />
       </div>
     </div>
