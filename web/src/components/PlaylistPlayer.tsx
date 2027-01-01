@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { fmtDate, fmtTime } from "@/lib/season";
 import { assistText } from "@/lib/assists";
 import { oncePerFoul, withFoul } from "@/lib/fouls";
-import { DEFENSE, FOULED, fitsTags, GROUP_ORDER, mainGroup, tagGroups } from "@/lib/tagGroups";
+import { DEFENSE, FOULED, fitsTags, GROUP_ORDER, groupsOf, tagGroups } from "@/lib/tagGroups";
 import type { ClipEvent } from "@/lib/types";
 import { useClipUrls } from "./ClipLinks";
 import ClipPlayer from "./ClipPlayer";
@@ -61,18 +61,20 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   const fits = (it: Item, skip?: "kind" | "tag") => (!game || it.events.game_id === game)
     && (skip === "kind" || isKind(it, kind)) && (skip === "tag" || fitsTags(tagsOf(it), picked));
   const quarter = (it: Item) => (!it.events.period ? "No quarter" : it.events.period > 4 ? "Overtime" : `Quarter ${it.events.period}`);
-  const heading = (it: Item) => (by === "play" ? mainGroup(tagsOf(it), picked)
-    : by === "shot" ? (it.events.type === "ft_made" ? FOULED : isKind(it, "three") ? "Threes" : "Twos")
+  // The folders a clip is in. Only play types can be more than one: a putback off a drive is in both.
+  const headings = (it: Item) => (by === "play" ? groupsOf(tagsOf(it), picked) : [oneHeading(it)]);
+  const oneHeading = (it: Item) => (by === "shot" ? (it.events.type === "ft_made" ? FOULED : isKind(it, "three") ? "Threes" : "Twos")
     : by === "quarter" ? quarter(it)
     : by === "player" ? it.events.extra?.scorer_label ?? `#${it.events.jersey_read}` : `${it.events.games.opponent}, ${fmtDate(it.events.games.game_date)}`);
   const left = items.filter((it) => fits(it));
   // In group order, and in the order they came inside a group: they play in the order they're listed.
-  const heads = [...new Set(left.map(heading))];
+  const heads = [...new Set(left.flatMap(headings))];
   if (by === "play") heads.sort((a, b) => GROUP_ORDER.indexOf(a) - GROUP_ORDER.indexOf(b));
   if (by === "shot") heads.sort((a, b) => SHOTS.indexOf(a) - SHOTS.indexOf(b));
   if (by === "quarter") heads.sort((a, b) => Number(a === "No quarter") - Number(b === "No quarter") || (a === "Overtime" ? 1 : b === "Overtime" ? -1 : a.localeCompare(b)));
-  if (by === "player") heads.sort((a, b) => left.filter((it) => heading(it) === b).length - left.filter((it) => heading(it) === a).length);
-  const shown = filters ? heads.flatMap((h) => left.filter((it) => heading(it) === h)) : left;
+  if (by === "player") heads.sort((a, b) => left.filter((it) => oneHeading(it) === b).length - left.filter((it) => oneHeading(it) === a).length);
+  const rows = filters ? heads.flatMap((h) => left.filter((it) => headings(it).includes(h)).map((it) => ({ it, head: h }))) : left.map((it) => ({ it, head: oneHeading(it) }));
+  const shown = rows.map((r) => r.it);
   const at = Math.min(i, shown.length - 1);
   const cur = shown[at];
 
@@ -82,7 +84,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
     if (!el || !on) return;
     const a = el.getBoundingClientRect(), b = on.getBoundingClientRect();
     if (b.top < a.top || b.bottom > a.bottom) el.scrollTop += b.top - a.top - a.height / 3;
-  }, [cur?.id]);
+  }, [cur?.id, at]);
 
   if (!items.length) return <p className="rounded-2xl bg-panel p-4 muted">This playlist is empty. Add clips from a game&apos;s Film tab.</p>;
 
@@ -94,8 +96,8 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
 
   const games = [...new Map(items.map((it) => [it.events.game_id, it.events.games])).entries()];
   const groups: { name: string; from: number; list: Item[] }[] = [];
-  shown.forEach((it, n) => {
-    const last = groups.at(-1), name = heading(it);
+  rows.forEach(({ it, head: name }, n) => {
+    const last = groups.at(-1);
     if (last?.name === name) last.list.push(it); else groups.push({ name, from: n, list: [it] });
   });
   const allTags = filters ? items.map(tagsOf) : [];
@@ -108,20 +110,22 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   };
 
   // Picked clips play in the order they're listed, then any a filter is hiding.
-  const picks = [...shown, ...items.filter((it) => !shown.includes(it))].filter((it) => ticked.has(it.id));
+  const picks = [...new Set([...shown, ...items])].filter((it) => ticked.has(it.id));
   const tick = (id: string) => setTicked((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
   const tickAll = (ids: string[], on: boolean) => setTicked((was) => { const now = new Set(was); for (const id of ids) if (on) now.add(id); else now.delete(id); return now; });
 
+  /** The folder that's playing. */
+  const playing = groups.findLast((g) => g.from <= at);
   const foldable = filters && groups.length > 1;
-  const isOpen = (name: string) => !foldable || (folders[name] ?? (shown.length <= SHORT_LIST || (!!cur && heading(cur) === name)));
+  const isOpen = (name: string) => !foldable || (folders[name] ?? (left.length <= SHORT_LIST || playing?.name === name));
   const allOpen = groups.every((g) => isOpen(g.name));
   // What's in a closed folder: its tags, or the play types when it's not sorted by those.
-  const inside = (list: Item[]) => tagGroups(list.map(tagsOf)).filter((g) => g.name !== DEFENSE && g.name !== FOULED)
-    .flatMap((g): [string, number][] => (by === "play" ? (g.name === heading(list[0]) ? g.tags : []) : [[g.name, g.n]]))
-    .sort((a, b) => b[1] - a[1]).slice(0, 3).map(([t, n]) => `${t} (${n})`).join(", ");
+  const inside = (name: string, list: Item[]) => tagGroups(list.map(tagsOf)).filter((g) => g.name !== DEFENSE && g.name !== FOULED)
+    .flatMap((g): [string, number][] => (by === "play" ? (g.name === name ? g.tags : []) : [[g.name, g.n]]))
+    .sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} (${n})`).join(", ");
   // Moving into another folder opens it, and leaves the last one as it was so the list doesn't jump.
   const go = (n: number) => {
-    const from = cur && heading(cur), to = shown[n] && heading(shown[n]);
+    const from = rows[at]?.head, to = rows[n]?.head;
     if (from && to && from !== to) setFolders((was) => ({ ...was, [from]: isOpen(from), [to]: true }));
     setI(n);
   };
@@ -141,15 +145,15 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   const restart = () => { setFolders({}); setI(0); };
   const pick = (t: string[]) => { setPicked(t); restart(); };
 
-  const watchable = (picks.length ? picks : shown).filter((it) => canWatch(it.events));
+  const watchable = (picks.length ? picks : [...new Set(shown)]).filter((it) => canWatch(it.events));
   if (watching && watchable.length) {
     return (
-      <Watch start={cur?.events.id} onClose={(id) => { setWatching(false); const n = shown.findIndex((it) => it.events.id === id); if (n >= 0) go(n); }}
+      <Watch start={cur?.events.id} onClose={(id) => { setWatching(false); const n = cur?.events.id === id ? at : shown.findIndex((it) => it.events.id === id); if (n >= 0) go(n); }}
         clips={watchable.map((it) => ({
           event: it.events, tags: tagsOf(it),
           who: it.events.extra?.scorer_label ?? it.events.title ?? "Clip",
           detail: [`vs ${it.events.games.opponent}`, it.events.period ? (it.events.period > 4 ? "OT" : `Q${it.events.period}`) : "", filters ? scoreAfter(it.events) : "", assistText(it.events), it.note ?? ""].filter(Boolean).join(", "),
-          group: filters ? heading(it) : undefined,
+          group: filters ? headings(it)[0] : undefined,
         }))} />
     );
   }
@@ -193,13 +197,13 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
         <div ref={film} className="min-w-0 scroll-mt-16 space-y-3">
           {cur ? (
             <>
-              <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onStep={step} onEnded={() => auto && step(1)}
+              <ClipPlayer place={at} event={cur.events} film={cur.events.games} autoPlay={auto} bare onStep={step} onEnded={() => auto && step(1)}
                 src={urls ? urls.get(cur.events.clip_path ?? "") : urlsErr ? undefined : null} />
               <div className="flex flex-wrap items-center gap-2">
-                <button className="btn-ghost" disabled={at === 0} onClick={() => go(at - 1)}>Back</button>
-                <button className="btn" disabled={at === shown.length - 1} onClick={() => go(at + 1)}>Next</button>
-                {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" title="Space: play or pause. Arrows: next or last clip. Z: back 5 seconds. V: ahead 5 seconds. D: slow." onClick={() => setWatching(true)}>Watch full screen</button>}
-                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> {filters && scoreAfter(cur.events) && <b className="tabular-nums">{scoreAfter(cur.events)}</b>} <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
+                <button className="btn-ghost" disabled={at === 0} title="Left arrow" onClick={() => go(at - 1)}>Back</button>
+                <button className="btn" disabled={at === shown.length - 1} title="Right arrow" onClick={() => go(at + 1)}>Next</button>
+                {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" title="Keys, here and in full screen. Space: play or pause. Arrows: next or last clip. Z: back 5 seconds. V: ahead 5 seconds. D: slow." onClick={() => setWatching(true)}>Watch full screen</button>}
+                <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> {filters && scoreAfter(cur.events) && <b className="tabular-nums">{scoreAfter(cur.events)}</b>} <span className="text-white/60">vs {cur.events.games.opponent}, {by === "play" && foldable && playing ? `${at - playing.from + 1} of ${playing.list.length} in ${playing.name}` : `${at + 1} of ${shown.length}`}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
                 <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
                 {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
               </div>
@@ -227,7 +231,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
           </div>
           {foldable && (
             <div className="flex items-center justify-between gap-2 px-4 pt-2 text-[13px] text-white/55">
-              <span>{groups.length} folders, {shown.length} clips</span>
+              <span>{groups.length} folders, {left.length} clips</span>
               <button type="button" className="rounded px-1 py-1 hover:text-white focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none" onClick={() => setFolders(Object.fromEntries(groups.map((g) => [g.name, !allOpen])))}>{allOpen ? "Close all" : "Open all"}</button>
             </div>
           )}
@@ -240,8 +244,8 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
                       className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none">
                       <svg viewBox="0 0 12 12" aria-hidden="true" className={`h-3 w-3 shrink-0 text-white/50 transition-transform ${isOpen(gr.name) ? "rotate-90" : ""}`}><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" /></svg>
                       <span className="min-w-0 flex-1">
-                        <span className={`block truncate text-sm font-semibold ${cur && heading(cur) === gr.name ? "text-accent" : ""}`}>{gr.name}</span>
-                        {!isOpen(gr.name) && inside(gr.list) && <span className="block truncate text-xs text-white/50">{inside(gr.list)}</span>}
+                        <span className={`block truncate text-sm font-semibold ${playing === gr ? "text-accent" : ""}`}>{gr.name}</span>
+                        {!isOpen(gr.name) && inside(gr.name, gr.list) && <span className="line-clamp-2 text-xs text-white/50">{inside(gr.name, gr.list)}</span>}
                       </span>
                       <span className="text-sm text-white/60 tabular-nums">{gr.list.length}</span>
                     </button>

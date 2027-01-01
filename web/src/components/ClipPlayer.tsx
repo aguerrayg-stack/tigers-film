@@ -19,12 +19,13 @@ function youtubeId(url: string | null) {
 const isFull = (v: HTMLVideoElement) => document.fullscreenElement === v || !!(v as { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen;
 
 /** Plays one clip. Uses the cut clip when it exists, otherwise the YouTube film between the clip's times. */
-export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false, canTrim = false, onStep, src }: {
+export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false, canTrim = false, onStep, src, place }: {
   event: ClipEvent | null; film: FilmInfo | null; onEnded?: () => void; autoPlay?: boolean;
   /** Film only, because the page shows who scored and when somewhere else. On a phone the big view does show them, under the film. */ bare?: boolean;
   /** Coach: a button to set where the clip starts and ends. */ canTrim?: boolean;
-  /** In a list: go to the next clip (1) or the one before (-1). The film's full screen then stays on from clip to clip, and takes keys. */ onStep?: (by: 1 | -1) => void;
+  /** In a list: go to the next clip (1) or the one before (-1). The film's full screen then stays on from clip to clip, and the page takes the film keys. */ onStep?: (by: 1 | -1) => void;
   /** The clip's link when the page already has it, null while the page is getting it. Left out, the player asks for its own. */ src?: string | null;
+  /** In a list: where this clip is in it. The same clip can come up twice, and then starts over. */ place?: number;
 }) {
   const links = useClipLinks();
   const [asked, setUrl] = useState<string | null>(null);
@@ -54,34 +55,47 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   useEffect(() => { if (video.current) video.current.playbackRate = slow ? 0.5 : 1; }, [slow, url]);
 
   // In a list one video element plays every clip: a new one would drop out of full screen.
-  const inList = !!onStep, shown = useRef(event?.id);
+  const inList = !!onStep, now = `${event?.id} ${place ?? ""}`, shown = useRef(now);
   useEffect(() => {
     const v = video.current;
-    if (shown.current === event?.id) return;
-    shown.current = event?.id;
+    if (shown.current === now) return;
+    shown.current = now;
     if (!inList || !v) return;
     v.currentTime = range.from;
     if (autoPlay || isFull(v)) void v.play().catch(() => {});
-  }, [inList, event?.id, range.from, autoPlay]);
+  }, [inList, now, range.from, autoPlay]);
 
+  /** Whether they last moved around with Tab rather than the mouse. Chrome's :focus-visible can't tell once a key is down. */
+  const tabbed = useRef(false);
   useEffect(() => {
     if (!onStep) return;
     const onKey = (e: KeyboardEvent) => {
-      const v = video.current;
-      if (!v || !isFull(v) || e.metaKey || e.ctrlKey || e.altKey) return;
-      const k = e.key.toLowerCase();
+      const v = video.current, k = e.key.toLowerCase();
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (k === "tab") tabbed.current = true;
+      if (!v || !isFull(v)) {
+        const on = e.target instanceof HTMLElement ? e.target : null;
+        if (on?.closest("select, textarea, [contenteditable], input:not([type=checkbox])")) return;
+        // Space still presses a button someone tabbed to. One they clicked gives up the key, or it would be pressed again.
+        const control = k === " " ? on?.closest<HTMLElement>("button, a, input, summary") : null;
+        if (control && tabbed.current) return;
+        control?.blur();
+      }
       const act: Record<string, () => void> = {
-        " ": () => { if (v.paused) void v.play().catch(() => {}); else v.pause(); },
         arrowright: () => onStep(1), arrowleft: () => onStep(-1),
-        z: () => jump(v, -5, range), v: () => jump(v, 5, range), d: () => setSlow((s) => !s),
+        // A clip that isn't cut yet has no film to move.
+        " ": () => { if (v?.paused) void v.play().catch(() => {}); else v?.pause(); },
+        z: () => { if (v) jump(v, -5, range); }, v: () => { if (v) jump(v, 5, range); }, d: () => setSlow((s) => !s),
       };
       if (!act[k]) return;
       // First, so the film's own controls don't also pause or skip on the same key.
       e.preventDefault(); e.stopPropagation();
       if (!e.repeat || (k !== " " && k !== "d")) act[k]();
     };
+    const onPointer = () => { tabbed.current = false; };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    window.addEventListener("pointerdown", onPointer, true);
+    return () => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("pointerdown", onPointer, true); };
   });
 
   if (!event) return <div className="flex aspect-video items-center justify-center rounded-lg bg-black/50 muted">Pick a clip</div>;
@@ -151,7 +165,7 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
         {url && (
           <span className="absolute top-2 right-2 flex gap-1.5 group-data-[big]:max-lg:hidden">
           {trimButton(`rounded-lg bg-black/60 px-2.5 py-1.5 text-xs font-semibold hover:bg-black/80 ${trim ? "text-accent" : "text-white"}`)}
-          <button type="button" aria-pressed={slow} onClick={() => setSlow(!slow)}
+          <button type="button" aria-pressed={slow} title={onStep && "D"} onClick={() => setSlow(!slow)}
             className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold ${slow ? "bg-accent text-black" : "bg-black/60 text-white hover:bg-black/80"}`}>
             Slow
           </button>
