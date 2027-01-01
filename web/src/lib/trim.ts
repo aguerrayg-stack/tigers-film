@@ -12,6 +12,13 @@ export function playRange(e: ClipEvent, trim: Trim | null | undefined = e.extra?
   return { from, to };
 }
 
+/** Moves the film by some seconds, staying inside the part that plays. Going back from the end plays again. */
+export function jump(v: HTMLVideoElement, by: number, { from, to }: { from: number; to: number | null }) {
+  const end = (to ?? (v.duration || 0)) - 0.05, over = v.currentTime >= end;
+  v.currentTime = Math.max(from, Math.min(end, v.currentTime + by));
+  if (over && by < 0 && v.paused) void v.play().catch(() => {});
+}
+
 /** Everything saved on a clip except its trim, for when it gets cut again from another spot. */
 export function withoutTrim<T extends { trim?: Trim }>(extra: T | null | undefined): Omit<T, "trim"> {
   const { trim: _t, ...rest } = (extra ?? {}) as T;

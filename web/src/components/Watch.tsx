@@ -8,7 +8,7 @@ import Thumb from "./Thumb";
 import TagPicker from "./TagPicker";
 import Draw, { type Mark } from "./Draw";
 import ScoreLine from "./ScoreLine";
-import { playRange } from "@/lib/trim";
+import { jump, playRange } from "@/lib/trim";
 import { scoreAt, type ScorePoint } from "@/lib/scoring";
 
 /** One clip to watch: who scored, the situation, and its tags, ready to read off the screen. */
@@ -115,6 +115,7 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
     v.pause(); setPanel(false);
     setFrame({ w: v.videoWidth, h: v.videoHeight });
   };
+  const skip = (by: number) => { const v = video(); if (!v) return; if (frame) stopDrawing(); jump(v, by, { from, to }); };
   const slower = () => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length]);
   const pickTags = (t: string[]) => { setPicked(t); setId(null); };
   const pickSide = (x: Side | "both") => { setSide(x); setPicked([]); setWho(""); setId(null); };
@@ -129,9 +130,11 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
       // A slide clicker sends Page Down and Page Up.
       const act: Record<string, () => void> = {
         " ": toggle, arrowright: () => go(at + 1), pagedown: () => go(at + 1), n: () => go(at + 1), arrowleft: () => go(at - 1), pageup: () => go(at - 1),
-        r: again, s: slower, t: () => setInfo((x) => !x), c: () => { if (!frame) setPanel((x) => !x); }, d: draw, z: () => setMarks((m) => m.slice(0, -1)), escape: () => (frame ? stopDrawing() : onClose(curId)),
+        r: again, s: slower, d: slower, v: () => skip(5), t: () => setInfo((x) => !x), c: () => { if (!frame) setPanel((x) => !x); }, m: draw,
+        // While drawing, Z takes back the last mark.
+        z: () => { if (frame || undo) setMarks((m) => m.slice(0, -1)); else skip(-5); }, escape: () => (frame ? stopDrawing() : onClose(curId)),
       };
-      if (!act[k] || (e.repeat && k !== "arrowright" && k !== "arrowleft")) return;
+      if (!act[k] || (e.repeat && !["arrowright", "arrowleft", "z", "v"].includes(k))) return;
       e.preventDefault();
       act[k](); wake();
     };
@@ -227,13 +230,15 @@ export default function Watch({ clips, start, onClose, onEdit, scoring }: {
           <div className="flex flex-wrap items-center gap-1">
             <button type="button" className={btn} disabled={at === 0} onClick={() => go(at - 1)}>Back</button>
             <button type="button" className={`${btn} w-20`} disabled={!cur} onClick={toggle} title="Space">{paused ? "Play" : "Pause"}</button>
+            <button type="button" className={btn} disabled={!cur} onClick={() => skip(-5)} aria-label="Back 5 seconds" title="Z">-5s</button>
+            <button type="button" className={btn} disabled={!cur} onClick={() => skip(5)} aria-label="Ahead 5 seconds" title="V">+5s</button>
             <button type="button" className={btn} disabled={!next} onClick={() => go(at + 1)} title="Right arrow">Next</button>
             <span className="px-2 text-sm text-white/75 tabular-nums">{cur ? at + 1 : 0} of {list.length}</span>
             <span className="ml-auto" />
-            <button type="button" className={btn} disabled={!cur} onClick={draw} title="D">Draw</button>
+            <button type="button" className={btn} disabled={!cur} onClick={draw} title="M">Draw</button>
             <button type="button" className={btn} onClick={again} title="R">Replay</button>
             <button type="button" className={`${btn} ${repeat ? on : ""}`} aria-pressed={repeat} onClick={() => setRepeat(!repeat)}>Loop</button>
-            <button type="button" className={`${btn} ${speed < 1 ? on : ""}`} aria-label={`Speed ${speed}`} onClick={slower} title="S">{speed === 1 ? "Slow" : speed === 0.5 ? "1/2 speed" : "1/4 speed"}</button>
+            <button type="button" className={`${btn} ${speed < 1 ? on : ""}`} aria-label={`Speed ${speed}`} onClick={slower} title="D">{speed === 1 ? "Slow" : speed === 0.5 ? "1/2 speed" : "1/4 speed"}</button>
             <button type="button" className={`${btn} ${info ? "" : "text-white/50"}`} aria-pressed={info} onClick={() => setInfo(!info)} title="T">{info ? "Hide tags" : "Show tags"}</button>
             <button type="button" className={`${btn} max-w-64 ${label ? on : ""}`} aria-expanded={panel} onClick={() => setPanel(!panel)} title="C"><span className="max-w-full truncate">{label || "Choose clips"}</span></button>
           </div>

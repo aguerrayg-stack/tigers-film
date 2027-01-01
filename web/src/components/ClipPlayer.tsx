@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { fmtTime } from "@/lib/season";
 import type { ClipEvent } from "@/lib/types";
-import { playRange, type Trim } from "@/lib/trim";
+import { jump, playRange, type Trim } from "@/lib/trim";
 import { useClipLinks } from "./ClipLinks";
 import TrimBar from "./TrimBar";
 
@@ -15,15 +15,20 @@ function youtubeId(url: string | null) {
   return url ? /(?:youtu\.be\/|v=|embed\/|shorts\/)([\w-]{11})/.exec(url)?.[1] ?? null : null;
 }
 
+/** Whether this film's own full screen is on. Safari on iPhone only says so on the video. */
+const isFull = (v: HTMLVideoElement) => document.fullscreenElement === v || !!(v as { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen;
+
 /** Plays one clip. Uses the cut clip when it exists, otherwise the YouTube film between the clip's times. */
-export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false, canTrim = false }: {
+export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false, canTrim = false, onStep, src }: {
   event: ClipEvent | null; film: FilmInfo | null; onEnded?: () => void; autoPlay?: boolean;
   /** Film only, because the page shows who scored and when somewhere else. On a phone the big view does show them, under the film. */ bare?: boolean;
   /** Coach: a button to set where the clip starts and ends. */ canTrim?: boolean;
+  /** In a list: go to the next clip (1) or the one before (-1). The film's full screen then stays on from clip to clip, and takes keys. */ onStep?: (by: 1 | -1) => void;
+  /** The clip's link when the page already has it, null while the page is getting it. Left out, the player asks for its own. */ src?: string | null;
 }) {
   const links = useClipLinks();
   const [asked, setUrl] = useState<string | null>(null);
-  const url = links ? links[event?.clip_path ?? ""] ?? null : asked;
+  const url = src !== undefined ? src : links ? links[event?.clip_path ?? ""] ?? null : asked;
   const [err, setErr] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
@@ -37,16 +42,47 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
 
   useEffect(() => {
     let cancelled = false;
-    if (links || !event?.clip_path || event.clip_status !== "ready") return;
+    if (src !== undefined || links || !event?.clip_path || event.clip_status !== "ready") return;
     createClient().storage.from("clips").createSignedUrl(event.clip_path, 60 * 60).then(({ data, error }) => {
       if (cancelled) return;
       setUrl(data?.signedUrl ?? null);
       setErr(error ? error.message : null);
     });
     return () => { cancelled = true; setUrl(null); setErr(null); };
-  }, [links, event?.clip_path, event?.clip_status]);
+  }, [src, links, event?.clip_path, event?.clip_status]);
 
   useEffect(() => { if (video.current) video.current.playbackRate = slow ? 0.5 : 1; }, [slow, url]);
+
+  // In a list one video element plays every clip: a new one would drop out of full screen.
+  const inList = !!onStep, shown = useRef(event?.id);
+  useEffect(() => {
+    const v = video.current;
+    if (shown.current === event?.id) return;
+    shown.current = event?.id;
+    if (!inList || !v) return;
+    v.currentTime = range.from;
+    if (autoPlay || isFull(v)) void v.play().catch(() => {});
+  }, [inList, event?.id, range.from, autoPlay]);
+
+  useEffect(() => {
+    if (!onStep) return;
+    const onKey = (e: KeyboardEvent) => {
+      const v = video.current;
+      if (!v || !isFull(v) || e.metaKey || e.ctrlKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      const act: Record<string, () => void> = {
+        " ": () => { if (v.paused) void v.play().catch(() => {}); else v.pause(); },
+        arrowright: () => onStep(1), arrowleft: () => onStep(-1),
+        z: () => jump(v, -5, range), v: () => jump(v, 5, range), d: () => setSlow((s) => !s),
+      };
+      if (!act[k]) return;
+      // First, so the film's own controls don't also pause or skip on the same key.
+      e.preventDefault(); e.stopPropagation();
+      if (!e.repeat || (k !== " " && k !== "d")) act[k]();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  });
 
   if (!event) return <div className="flex aspect-video items-center justify-center rounded-lg bg-black/50 muted">Pick a clip</div>;
 
@@ -54,7 +90,7 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   let body: React.ReactNode;
   if (event.clip_status === "ready" && url) {
     body = (
-      <video ref={video} key={`${event.id} ${url}`} src={url} controls playsInline autoPlay={autoPlay} onEnded={cutting ? undefined : onEnded}
+      <video ref={video} key={inList ? "list" : `${event.id} ${url}`} src={url} controls playsInline autoPlay={autoPlay} onEnded={cutting ? undefined : onEnded}
         onLoadedMetadata={(e) => { if (range.from) e.currentTarget.currentTime = range.from; }}
         onPlay={(e) => { const v = e.currentTarget; if (!cutting && range.to != null && v.currentTime >= range.to - 0.05) v.currentTime = range.from; }}
         onTimeUpdate={(e) => {

@@ -140,3 +140,38 @@ export function parseTallyHistory(json: unknown, ourNames: string[] = ["tigers",
   }
   return out;
 }
+
+const plain = (s: string) => s.toLowerCase().replace(/\b(high|hs|school|varsity|jv)\b/g, "");
+
+/** The same name, give or take "High", punctuation and word order ("Brownsville Jubilee", "Jubilee-Brownsville"). */
+export const exactTeam = (a: string, b: string) => {
+  const words = (s: string) => plain(s).split(/[^a-z]+/).filter(Boolean).sort().join(" ");
+  const run = (s: string) => plain(s).replace(/[^a-z]/g, "");
+  return !!run(a) && (run(a) === run(b) || words(a) === words(b));
+};
+
+/** Likely the same team: also one name that starts the other. Only for suggestions, since "Weslaco" also starts "Weslaco East". */
+export const sameTeam = (a: string, b: string) => {
+  if (exactTeam(a, b)) return true;
+  const x = plain(a).replace(/[^a-z]/g, ""), y = plain(b).replace(/[^a-z]/g, "");
+  // A short code like "MCA" (Macedonia) must not match "McAllen".
+  const [short, long] = x.length < y.length ? [x, y] : [y, x];
+  return short.length >= 5 && long.startsWith(short);
+};
+
+/**
+ * The game in a history file that is this one, with its sides the way the app has them. Importing replaces
+ * the game's shots and plays, so it takes the same teams on the same date and only one such game; anything
+ * less is refused with the reason.
+ */
+export function historyGameFor(all: TallyHistoryGame[], game: { game_date: string; opponent: string; kind?: string; other_team?: string | null }): TallyHistoryGame {
+  const scouting = game.kind === "scouting";
+  const name = `${game.other_team || (scouting ? "the other team" : "Tigers")} vs ${game.opponent}`;
+  const teams = all.filter((g) => g.scouting === scouting).flatMap((g) => (scouting ? [g, flipTallyGame(g)] : [g]))
+    .filter((g) => exactTeam(g.opponent, game.opponent) && (!scouting || !game.other_team || exactTeam(g.ourTeam, game.other_team)));
+  const fits = teams.filter((g) => g.date === game.game_date);
+  if (fits.length === 1) return fits[0];
+  if (fits.length > 1) throw new Error(`it has ${fits.length} games that fit ${name} on ${game.game_date}, so nothing was picked. Use the Import page and choose there.`);
+  const dates = [...new Set(teams.map((g) => g.date || "no date"))];
+  throw new Error(`it has no game ${name} on ${game.game_date}.${dates.length ? ` It has the same teams on ${dates.join(", ")}. If one of those is this game, open the file on the Import page and change its date there.` : ""}`);
+}

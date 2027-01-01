@@ -39,7 +39,7 @@ def pick_number(read: dict | None, roster: set[str] | None = None) -> tuple[str 
 
 # ---------- zones ----------
 
-ZONES = 1  # goes up when zones are read better, so they get read again
+ZONES = 2  # goes up when zones are read better, so they get read again
 THREE_R, LANE, FT_LINE, LOW, CORNER = 19.75, 6.0, 13.75, 7.0, 3.0
 OFF_LINE = 4.0  # a two this far behind the line, or a three this far inside it, was somebody else
 

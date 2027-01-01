@@ -21,9 +21,13 @@ export function filmZoneShots(events: ClipEvent[], side: Side): LocShot[] {
 export const fromFilmOnly = (events: ClipEvent[], side: Side) =>
   events.filter((e) => e.side === side && counts(e) && e.shot_x != null && e.extra?.shot_spot_by === "film").length;
 
-/** The film hasn't been asked for this shot's zone, and nobody else has given one. */
+/** Which way of reading zones is current: the same number as ZONES in the engine's picks.py. */
+const ZONES = 2;
+
+/** The film hasn't been asked for this shot's zone, or was asked by an older reader, and nobody else has given one. */
 export const zoneUnread = (e: ClipEvent) =>
-  counts(e) && !!e.side && e.shot_x == null && !e.extra?.shot_spot_by && !e.extra?.film_zones && Number(e.extra?.board_hidden_s ?? 0) <= 4;
+  counts(e) && !!e.side && (e.extra?.shot_spot_by === "film" || (e.shot_x == null && !e.extra?.shot_spot_by)) &&
+  (e.extra?.film_zones ?? 0) < ZONES && Number(e.extra?.board_hidden_s ?? 0) <= 4;
 
 /**
  * How much of a team's film has zones. A shooting percentage is only fair when nearly every miss has one too;
