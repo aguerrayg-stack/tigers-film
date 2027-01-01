@@ -46,7 +46,7 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
   const [choosing, setChoosing] = useState(false);
   /** Clips ticked to watch by themselves, by item id. */
   const [ticked, setTicked] = useState<Set<string>>(new Set());
-  const { urls } = useClipUrls(items.flatMap((it) => (canWatch(it.events) ? [it.events.clip_path!] : [])));
+  const { urls, err: urlsErr } = useClipUrls(items.flatMap((it) => (canWatch(it.events) ? [it.events.clip_path!] : [])));
   // Opens by game, in the order they scored. Sorting any other way is up to the person watching.
   const [by, setBy] = useState<GroupBy>("game");
   const groupings = GROUP_BY.filter(([k]) => k !== "player" || names);
@@ -125,6 +125,12 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
     if (from && to && from !== to) setFolders((was) => ({ ...was, [from]: isOpen(from), [to]: true }));
     setI(n);
   };
+  // In full screen, skip clips that aren't cut yet: they have no film to show there.
+  const step = (by: 1 | -1) => {
+    let n = at + by;
+    if (document.fullscreenElement) while (shown[n] && !canWatch(shown[n].events)) n += by;
+    if (shown[n]) go(n);
+  };
   // One tap on a play type watches just those. Its tags come from every clip, so a filter never hides part of it.
   const kinds = tagGroups(allTags).filter((g) => g.name !== DEFENSE);
   const chosen = kinds.find((g) => g.tags.length === picked.length && g.tags.every(([t]) => picked.includes(t)));
@@ -187,11 +193,12 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
         <div ref={film} className="min-w-0 scroll-mt-16 space-y-3">
           {cur ? (
             <>
-              <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onEnded={() => auto && at < shown.length - 1 && go(at + 1)} />
+              <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onStep={step} onEnded={() => auto && step(1)}
+                src={urls ? urls.get(cur.events.clip_path ?? "") : urlsErr ? undefined : null} />
               <div className="flex flex-wrap items-center gap-2">
                 <button className="btn-ghost" disabled={at === 0} onClick={() => go(at - 1)}>Back</button>
                 <button className="btn" disabled={at === shown.length - 1} onClick={() => go(at + 1)}>Next</button>
-                {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" onClick={() => setWatching(true)}>Watch full screen</button>}
+                {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" title="Space: play or pause. Arrows: next or last clip. Z: back 5 seconds. V: ahead 5 seconds. D: slow." onClick={() => setWatching(true)}>Watch full screen</button>}
                 <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> {filters && scoreAfter(cur.events) && <b className="tabular-nums">{scoreAfter(cur.events)}</b>} <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
                 <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
                 {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
