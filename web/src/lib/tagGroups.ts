@@ -9,7 +9,7 @@ export const NO_TYPE = "No play type yet";
 /** They got to the free throw line. */
 export const FOULED = "Fouled";
 const YOURS = "Your tags";
-/** In the order a clip is filed when it has tags from several groups: how the play started comes first. */
+/** In the order they're listed: how the play started comes first. */
 const GROUPS: { name: string; tags: string[]; /** The coach's own tags that belong here, by name. */ like?: RegExp }[] = [
   { name: "Second chances", tags: ["putback", "second_chance"], like: /put ?back|tip.?in|o.?board|off.* rebound/i },
   { name: "Out of bounds", tags: ["blob", "slob"], like: /inbound|\bblob\b|\bslob\b/i },
@@ -40,12 +40,11 @@ export function groupOf(label: string): string {
   return GROUPS.find((g) => g.like?.test(label))?.name ?? YOURS;
 }
 
-/** The one group a clip is filed under, so it's never listed twice. `prefer`: tags being looked for right now. */
-export function mainGroup(tags: string[], prefer: string[] = []): string {
-  const names = (from: string[]) => from.map(groupOf).filter((g) => g !== DEFENSE);
-  const has = new Set(names(tags.filter((t) => prefer.includes(t))));
-  if (!has.size) for (const g of names(tags)) has.add(g);
-  return GROUP_ORDER.find((g) => has.has(g)) ?? NO_TYPE;
+/** Every play type group a clip belongs to, so no folder misses it. `prefer`: tags being looked for right now, which leave out the rest. */
+export function groupsOf(tags: string[], prefer: string[] = []): string[] {
+  const names = (from: string[]) => new Set(from.map(groupOf).filter((g) => g !== DEFENSE));
+  const wanted = names(tags.filter((t) => prefer.includes(t))), has = wanted.size ? wanted : names(tags);
+  return has.size ? GROUP_ORDER.filter((g) => has.has(g)) : [NO_TYPE];
 }
 
 /** Does a clip fit the picked tags? Any one of the picked play types, against any one of the picked defenses. */
