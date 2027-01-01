@@ -19,12 +19,13 @@ function youtubeId(url: string | null) {
 const isFull = (v: HTMLVideoElement) => document.fullscreenElement === v || !!(v as { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen;
 
 /** Plays one clip. Uses the cut clip when it exists, otherwise the YouTube film between the clip's times. */
-export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false, canTrim = false, onStep, src }: {
+export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = false, canTrim = false, onStep, src, place }: {
   event: ClipEvent | null; film: FilmInfo | null; onEnded?: () => void; autoPlay?: boolean;
   /** Film only, because the page shows who scored and when somewhere else. On a phone the big view does show them, under the film. */ bare?: boolean;
   /** Coach: a button to set where the clip starts and ends. */ canTrim?: boolean;
   /** In a list: go to the next clip (1) or the one before (-1). The film's full screen then stays on from clip to clip, and the page takes the film keys. */ onStep?: (by: 1 | -1) => void;
   /** The clip's link when the page already has it, null while the page is getting it. Left out, the player asks for its own. */ src?: string | null;
+  /** In a list: where this clip is in it. The same clip can come up twice, and then starts over. */ place?: number;
 }) {
   const links = useClipLinks();
   const [asked, setUrl] = useState<string | null>(null);
@@ -54,15 +55,15 @@ export default function ClipPlayer({ event, film, onEnded, autoPlay, bare = fals
   useEffect(() => { if (video.current) video.current.playbackRate = slow ? 0.5 : 1; }, [slow, url]);
 
   // In a list one video element plays every clip: a new one would drop out of full screen.
-  const inList = !!onStep, shown = useRef(event?.id);
+  const inList = !!onStep, now = `${event?.id} ${place ?? ""}`, shown = useRef(now);
   useEffect(() => {
     const v = video.current;
-    if (shown.current === event?.id) return;
-    shown.current = event?.id;
+    if (shown.current === now) return;
+    shown.current = now;
     if (!inList || !v) return;
     v.currentTime = range.from;
     if (autoPlay || isFull(v)) void v.play().catch(() => {});
-  }, [inList, event?.id, range.from, autoPlay]);
+  }, [inList, now, range.from, autoPlay]);
 
   /** Whether they last moved around with Tab rather than the mouse. Chrome's :focus-visible can't tell once a key is down. */
   const tabbed = useRef(false);

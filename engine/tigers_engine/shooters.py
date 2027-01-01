@@ -15,8 +15,8 @@ import numpy as np
 from .court import Court
 from .gym import Gym
 from .picks import READER
-from .scorers import (BALL, FPS, HOOP_EVERY, RIM, Models, _describe, _path_back, _rims, _shrink, _tracks,
-                      film_frames, match_hoop, name_shooter, place)
+from .scorers import (BALL, FPS, HOOP_EVERY, RIM, RIM_EVERY, Models, _describe, _path_back, _rims, _shrink, _tracks,
+                      add_court_rims, film_frames, match_hoop, name_shooter, only_real_rims, place)
 
 BEFORE = 6.0  # seconds of film before the shot: a player is often easier to read before he shoots
 AFTER = 0.8
@@ -46,19 +46,25 @@ class Seen:
     reads: np.ndarray = field(default_factory=lambda: np.zeros((0, 22), np.float32))
 
 
-def look(models: Models, film: Path, t: float, hoops: list[dict] | Gym | None = None) -> Seen:
+def look(models: Models, film: Path, t: float, hoops: list[dict] | Gym | None = None, court: Court | None = None) -> Seen:
     start = max(0.0, t - BEFORE)
     s = Seen(start, round((t - start) * FPS))
     crops: list[np.ndarray] = []
+    court_rims: dict[int, list[float]] = {}
     for i, im in enumerate(film_frames(film, start, t - start + AFTER)):
         near = i >= s.at - 115
         if near:
             s.finds[i] = models.ball_and_rim(im)
+            if court and court.ends and i % RIM_EVERY == 0 and (rim := court.rim(im)):
+                court_rims[i] = rim
             if hoops and i % HOOP_EVERY == 0 and not any(b[5] == RIM and b[4] > 0.3 for b in s.finds[i]):
                 if rim := hoops.rim(im) if isinstance(hoops, Gym) else match_hoop(_shrink(im), hoops):
                     s.finds[i] = [b for b in s.finds[i] if b[5] != RIM] + [rim]
         if i % 5 == 0 or (near and i % 5 == 2):
             s.people.append((i, [e for p in models.players(im) if (e := _describe(im, p, crops))]))
+    only_real_rims(s.finds, court_rims)
+    if not _rims(s.finds):
+        add_court_rims(s.finds, court_rims)
     s.reads = models.read_numbers(crops)
     return s
 
@@ -82,5 +88,5 @@ def who(s: Seen) -> dict:
 
 
 def read_shot(models: Models, film: Path, t: float, hoops: list[dict] | Gym | None = None, court: Court | None = None) -> dict:
-    seen = look(models, film, t, hoops)
+    seen = look(models, film, t, hoops, court)
     return place(film, seen.start, {"reader": READER, "t": t, **who(seen)}, court)
