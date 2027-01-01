@@ -196,9 +196,9 @@ export default function PlaylistPlayer({ items: all, isCoach, filters = false, n
               <ClipPlayer event={cur.events} film={cur.events.games} autoPlay={auto} bare onStep={step} onEnded={() => auto && step(1)}
                 src={urls ? urls.get(cur.events.clip_path ?? "") : urlsErr ? undefined : null} />
               <div className="flex flex-wrap items-center gap-2">
-                <button className="btn-ghost" disabled={at === 0} onClick={() => go(at - 1)}>Back</button>
-                <button className="btn" disabled={at === shown.length - 1} onClick={() => go(at + 1)}>Next</button>
-                {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" title="Space: play or pause. Arrows: next or last clip. Z: back 5 seconds. V: ahead 5 seconds. D: slow." onClick={() => setWatching(true)}>Watch full screen</button>}
+                <button className="btn-ghost" disabled={at === 0} title="Left arrow" onClick={() => go(at - 1)}>Back</button>
+                <button className="btn" disabled={at === shown.length - 1} title="Right arrow" onClick={() => go(at + 1)}>Next</button>
+                {watchable.length > 0 && !picks.length && <button type="button" className="btn-ghost" title="Keys, here and in full screen. Space: play or pause. Arrows: next or last clip. Z: back 5 seconds. V: ahead 5 seconds. D: slow." onClick={() => setWatching(true)}>Watch full screen</button>}
                 <p className="min-w-0 px-1 text-sm"><b>{title(cur)}</b> {filters && scoreAfter(cur.events) && <b className="tabular-nums">{scoreAfter(cur.events)}</b>} <span className="text-white/60">vs {cur.events.games.opponent}, {at + 1} of {shown.length}{assistText(cur.events) && `. ${assistText(cur.events)}`}</span></p>
                 <label className="ml-auto flex items-center gap-2 text-sm"><input type="checkbox" className="accent-accent" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Play one after another</label>
                 {isCoach && <button className="text-sm text-white/60 hover:text-loss" onClick={() => removeItem(cur.id)}>Remove from playlist</button>}
