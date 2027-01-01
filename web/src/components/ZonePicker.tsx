@@ -25,6 +25,9 @@ export function zoneOfClip(e: ClipEvent): ZoneId | null {
 /** Nobody has looked at this zone yet: it is the film's best read. */
 export const zoneFromFilm = (e: ClipEvent) => e.extra?.shot_spot_by === "film" && zoneOfClip(e) != null;
 
+/** Room the open court needs, in pixels. */
+const TALL = 400;
+
 /** Where the shot was taken: one tap on a small court that opens over the film, so the tags keep their room. W opens it. */
 export default function ZonePicker({ value, fromFilm = false, points, suggested, onPick }: {
   value: ZoneId | null; /** The Mac read it from the film. */ fromFilm?: boolean; /** 2 or 3 when the shot's worth is known: only those zones can be picked. */ points?: number; /** Zone the Tiger Tally has. */ suggested?: ZoneId | null;
@@ -36,8 +39,9 @@ export default function ZonePicker({ value, fromFilm = false, points, suggested,
 
   function toggle() {
     const r = btn.current?.getBoundingClientRect();
-    // Beside the button on a computer; along the bottom on a phone.
-    setAt(at || !r ? null : window.innerWidth < 1024 ? { right: 8, bottom: 8 } : { right: window.innerWidth - r.left + 20, bottom: Math.max(12, window.innerHeight - r.bottom - 60) });
+    // Beside the button on a computer, and always whole on the screen; along the bottom on a phone.
+    setAt(at || !r ? null : window.innerWidth < 1024 ? { right: 8, bottom: 8 }
+      : { right: window.innerWidth - r.left + 20, bottom: Math.max(12, Math.min(window.innerHeight - r.bottom - 60, window.innerHeight - TALL - 12)) });
     setOver(null);
   }
 
