@@ -331,7 +331,7 @@ class Engine:
 
         work = self.cfg.work / "scorers" / game["id"]
         work.mkdir(parents=True, exist_ok=True)
-        outs = {e["id"]: work / f"{e['id']}-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in [*todo, *zones]}
+        outs = {e["id"]: work / f"{e['id']}-{round(float(e['t_event_s']) * 100)}-r{READER}z{ZONES}.json" for e in [*todo, *zones]}
         log.info("Reading scorers for %d baskets and only zones for %d shots in %s", len(todo), len(zones), src.name)
         makes = [float(e["t_event_s"]) for e in found if e["t_event_s"] is not None]  # all of them show the hoops
         task = {"film": str(src), "makes": makes, "baskets": [
@@ -378,9 +378,9 @@ class Engine:
         return msg
 
     def _save_zones(self, shots: list[dict], reads: dict[str, dict], white: str, rosters: dict[str, set[str]]) -> int:
-        """Save the zone of each shot the film placed on the court, unless the coach or the Tally already has one."""
-        if not any("spot" in m for r in reads.values() for c in ("white", "dark") for m in (r.get(c) or {}).get("maybe") or []):
-            return 0  # the court lines weren't found, so leave these to be read again some day
+        """Save the zone of each shot the film placed on the court, unless the coach or the Tally already has one.
+        A zone the film gave before goes away when the film no longer stands by it."""
+        found = any("spot" in m for r in reads.values() for c in ("white", "dark") for m in (r.get(c) or {}).get("maybe") or [])
         placed = 0
         for e in shots:
             read = reads.get(e["id"])
@@ -388,12 +388,18 @@ class Engine:
             if not read or not fresh or fresh[0]["side"] != e["side"] or not zone_open(fresh[0]):
                 continue
             now_ = fresh[0]
+            before = (now_["extra"] or {}).get("shot_spot_by") == "film"
+            if not found and not before:
+                continue  # the court lines weren't found, so leave these to be read again some day
             seen = read.get("white" if white == e["side"] else "dark")
             who = now_["jersey_read"] if now_["confirmed_at"] else pick_number(seen, rosters.get(e["side"]))[0]
             worth = None if now_["type"] in MISSED else 2 if (now_["extra"] or {}).get("play") == "and_one" else now_["points"]
             spot = pick_spot(seen, who, worth)
             zone = spot and zone_of(*spot, worth)
-            change: dict = {"extra": {**(now_["extra"] or {}), "film_zones": ZONES}}
+            extra = {k: v for k, v in (now_["extra"] or {}).items() if not before or k not in ("shot_zone", "shot_spot_by")}
+            change: dict = {"extra": {**extra, "film_zones": ZONES}}
+            if before:
+                change.update(shot_x=None, shot_y=None, zone=None)
             if zone:
                 change.update(shot_x=spot[0], shot_y=spot[1], zone=zone[1])
                 change["extra"].update(shot_zone=zone[0], shot_spot_by="film")
@@ -502,7 +508,7 @@ class Engine:
         if not todo:
             return ""
         # Named by film second, because a restart gives the misses new ids
-        outs = {e["id"]: work / f"shooter-{round(float(e['t_event_s']) * 100)}-r{READER}.json" for e in todo}
+        outs = {e["id"]: work / f"shooter-{round(float(e['t_event_s']) * 100)}-r{READER}z{ZONES}.json" for e in todo}
         try:
             coreml = self._use_coreml(src, float(todo[0]["t_event_s"]), work)
             task = {"film": str(src), "makes": [m.t for m in makes], "gym": str(work / f"gym-f{FINDER}.json"), "baskets": [
